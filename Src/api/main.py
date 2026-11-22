@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from Src.api.perfis import controle_de_acesso
-from Src.api.errors import registrar_exception_handlers
+from Src.api.errors import instalar_captura_de_erro_inesperado, registrar_exception_handlers
 from Src.api.routers import auth as auth_router, auditoria, cgf, conciliacao, config, cascata, ciclo, dashboard, excel_final, nota_tecnica, periodos, pmpv, pr, pv, relatorio_trimestral, ret, rpv, scg, sr, tarifa, trilha, usuarios
 
 app = FastAPI(
@@ -27,6 +27,7 @@ _origins = os.environ.get(
     "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
 ).split(",")
 
+instalar_captura_de_erro_inesperado(app)  # antes do CORS: fica por dentro dele
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_origins,

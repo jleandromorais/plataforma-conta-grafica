@@ -9,8 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
 from Src.api.uploads import gravar_arquivo
-from Src.common.excel_final_destino import obter_periodos_trimestre
-from Src.common.periodos import is_periodo_valido, normalizar_periodo
+from Src.common.periodos import is_periodo_valido, trimestre_civil_do_periodo
 from Src.infrastructure.exporters import relatorio_trimestral
 
 router = APIRouter(prefix="/relatorio-trimestral", tags=["Relatório trimestral"])
@@ -27,7 +26,7 @@ async def gerar(request: Request, periodo: str) -> Response:
     cada mês também são comparadas com a planilha (o que falta, o que sobra, o que difere)."""
     if not is_periodo_valido(periodo):
         raise ValueError(f'O período “{periodo}” não é válido. Escreva o mês com 3 letras e o ano com 4 dígitos, por exemplo Jan/2026.')
-    meses = obter_periodos_trimestre(normalizar_periodo(periodo))
+    meses = trimestre_civil_do_periodo(periodo)  # pelo calendário, não pelo "trimestre ativo" do banco
     form = await request.form()  # vazio quando não vem formulário
     tmp = Path(tempfile.mkdtemp(prefix="relatorio_trimestral_"))
     try:

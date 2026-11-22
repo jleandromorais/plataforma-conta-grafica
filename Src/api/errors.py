@@ -26,6 +26,28 @@ def _resposta(status: int, detail: str, codigo: str | None = None) -> JSONRespon
     return JSONResponse(status_code=status, content=corpo)
 
 
+async def _inesperado(request: Request, exc: Exception):
+    codigo = uuid.uuid4().hex[:8].upper()
+    logger.exception("Erro inesperado [%s] em %s %s", codigo, request.method, request.url.path)
+    return _resposta(500, "Aconteceu um erro inesperado no servidor. Tente de novo em instantes; se continuar, "
+                          f"mande um print desta mensagem para o suporte (código {codigo}).", codigo)
+
+
+def instalar_captura_de_erro_inesperado(app: FastAPI) -> None:
+    """Devolve o erro inesperado (500) por dentro do CORS.
+
+    O handler de `Exception` do FastAPI roda no middleware mais externo, depois do CORS: a resposta 500
+    sai sem `Access-Control-Allow-Origin` e o navegador a descarta, então o site mostrava "sem conexão
+    com o servidor" em vez da mensagem com o código. Chame ANTES de `add_middleware(CORSMiddleware)`:
+    o último middleware adicionado é o mais externo."""
+    @app.middleware("http")
+    async def _captura(request: Request, call_next):
+        try:
+            return await call_next(request)
+        except Exception as exc:  # noqa: BLE001 — é exatamente o que o handler padrão trata
+            return await _inesperado(request, exc)
+
+
 def registrar_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ValueError)
     async def value_error_handler(request: Request, exc: ValueError):
@@ -45,9 +67,4 @@ def registrar_exception_handlers(app: FastAPI) -> None:
                                   "tente de novo.")
         return await _inesperado(request, exc)
 
-    @app.exception_handler(Exception)
-    async def _inesperado(request: Request, exc: Exception):
-        codigo = uuid.uuid4().hex[:8].upper()
-        logger.exception("Erro inesperado [%s] em %s %s", codigo, request.method, request.url.path)
-        return _resposta(500, "Aconteceu um erro inesperado no servidor. Tente de novo em instantes; se continuar, "
-                              f"mande um print desta mensagem para o suporte (código {codigo}).", codigo)
+    app.add_exception_handler(Exception, _inesperado)
