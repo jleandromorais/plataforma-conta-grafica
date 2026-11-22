@@ -17,19 +17,12 @@ from Src.api.schemas.scg import (
 from Src.api.perfis import anotar_motivo, escolha_com_motivo
 from Src.Services.tarifa import servicos_cascata
 from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
-from Src.Services.apuracao.servicos_scg import ServicosSCG
+from Src.Services.apuracao.servicos_scg import ServicosSCG, scg_diverge
 from Src.common.periodos import is_periodo_valido, normalizar_periodo
 
 router = APIRouter(prefix="/scg", tags=["SCG"])
 
-_CAMPOS = ("cgr", "cgf", "ret", "rp", "scg")
-_TOLERANCIA = 0.01  # R$ — diferenças de centavo por arredondamento não contam
-
-
-def _diverge(modulos: dict, gravado: dict | None) -> bool:
-    if gravado is None:
-        return any(abs(modulos[c]) > _TOLERANCIA for c in _CAMPOS)
-    return any(abs(modulos[c] - gravado[c]) > _TOLERANCIA for c in _CAMPOS)
+_diverge = scg_diverge  # a regra mora em servicos_scg (a situação do ciclo usa a mesma)
 
 
 def _anotar_escolha(payload: SalvarManualRequest) -> None:

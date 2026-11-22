@@ -5,6 +5,15 @@ from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
 from Src.common.formatting import format_brl
 
 TOL_PROVA_REAL_RS = 1.0  # R$: abaixo disso é arredondamento
+CAMPOS_SCG = ("cgr", "cgf", "ret", "rp", "scg")
+TOLERANCIA_DIVERGENCIA = 0.01  # R$: diferença de centavo por arredondamento não conta
+
+
+def scg_diverge(modulos: dict, gravado: dict | None) -> bool:
+    """O SCG gravado não bate com o recalculado a partir dos módulos (ou nada foi gravado e os módulos têm valor)."""
+    if gravado is None:
+        return any(abs(modulos[c]) > TOLERANCIA_DIVERGENCIA for c in CAMPOS_SCG)
+    return any(abs(modulos[c] - gravado[c]) > TOLERANCIA_DIVERGENCIA for c in CAMPOS_SCG)
 
 class ServicosSCG:
     """Especialista na gestão de dados e formatação da Consolidação SCG."""

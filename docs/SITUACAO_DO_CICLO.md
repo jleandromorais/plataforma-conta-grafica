@@ -3,7 +3,7 @@
 Só lê. Serviço: `Src/Services/tarifa/servicos_ciclo.py`. Não faz conta nova: usa a prévia da cascata
 (`ServicosCascata.previa`), o VP e o SCG gravados e a SELIC do Banco Central.
 
-## Os 5 passos de um trimestre civil T (ex.: Jul–Set/2026)
+## O roteiro de 5 passos de um trimestre civil T (ex.: Jul–Set/2026)
 
 | # | chave | pronto quando | bloqueado por |
 |---|---|---|---|
@@ -15,6 +15,33 @@ Só lê. Serviço: `Src/Services/tarifa/servicos_ciclo.py`. Não faz conta nova:
 
 Estados: `pronto`, `atencao` (calculado, falta aprovar ou o gravado difere), `falta` (o analista precisa
 fazer algo), `bloqueado` (depende de outro passo ou de uma data). O SR **não** exige o PMPV seguinte.
+
+## `etapas`: os 9 passos do Painel (campo aditivo)
+
+A resposta traz, além de `passos` e `proximo_passo` (que não mudaram), a lista `etapas` com os 9 passos do
+Painel, na mesma ordem e numeração do front (`src/utils/etapasDoCiclo.ts`). O site antigo ignora o campo; o novo
+cai no cálculo local se ele não vier (back antigo) ou vier vazio. Nenhuma rota nova; continua só leitura.
+
+| # | chave | rota | pronto quando | `atencao` | `falta` | `bloqueado` |
+|---|---|---|---|---|---|---|
+| 1 | `pmpv` | `/pmpv` | PMPV mensal salvo nos 3 meses | nunca | falta algum mês | nunca |
+| 2 | `auditoria` | `/auditoria` | CGR gravado nos 3 meses | nunca | falta algum mês | nunca |
+| 3 | `cgf` | `/cgf` | CGF gravado nos 3 meses | devoluções = 0 | falta algum mês | nunca |
+| 4 | `ret` | `/ret` | RET gravado nos 3 meses | nunca | falta algum mês | nunca |
+| 5 | `rp` | `/conciliacao` | RP gravado nos 3 meses | RP gravado difere da soma dos itens (> R$ 1) | falta algum mês | nunca |
+| 6 | `scg` | `/scg` | SCG gravado nos 3 meses | módulos e gravado não batem | falta algum mês | nunca |
+| 7 | `sr` | `/sr` | igual ao passo `sr` do roteiro de 5 | idem | idem | idem (SELIC aberta, passo 1 ou 2 incompleto) |
+| 8 | `pr` | `/pr` | PR do trimestre do ciclo gravado | calculado e não gravado, ou diferente | pendência da prévia | falta SCG (rota `/scg`), SR não gravado, ou PMPV novo ausente (rota `/pmpv`) |
+| 9 | `pv` | `/pv` | PV gravado | calculado e não gravado, ou diferente | pendência da prévia | PR não gravado |
+
+- `meses_que_faltam`: só nos passos 1 a 6 (meses sem o dado). `[]` nos demais.
+- `trimestres_do_ciclo`: só no passo 1. Um item por trimestre do ciclo (Nov–Jan, Fev–Abr, Mai–Jul, Ago–Out) que cobre
+  mês apurado: `rotulo` ("Fev a Abr/2026"; se cruza o ano, "Nov/2026 a Jan/2027"), `meses_cobertos`, `pronto`.
+  Todo trimestre civil toca dois (Jan–Mar, Abr–Jun, Jul–Set e Out–Dez).
+- PR e PV são etapas separadas, cada uma com a sua aprovação: o PV só sai de `bloqueado` quando o PR está gravado.
+- As leituras são as mesmas dos históricos das telas (`/auditoria/historico`, `/cgf/historico`, `/ret/historico`,
+  `/conciliacao/historico`, `/scg/historico` com a regra `scg_diverge`), então o estado concorda com o que o Painel mostra.
+- O custo de uma consulta é o do roteiro de 5 mais os 5 históricos; a prévia do PR/PV é calculada uma vez só.
 
 ## Quando a SELIC "fechou"
 
