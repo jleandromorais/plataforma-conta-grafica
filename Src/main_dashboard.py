@@ -423,7 +423,7 @@ class PlataformaFinanceira(ctk.CTk):
 
     def abrir_sr(self):
         self._abrir_modulo(
-            "tela_sr:TelaSR", "SR (Saldo Regulatório)",
+            "tela_sr:TelaSR", "SR (Saldo Remanescente)",
             "Esta etapa depende do Volume Prospectivo e do VF. Calcule o PMPV e o CGF antes.",
         )
 

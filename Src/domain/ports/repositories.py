@@ -60,7 +60,7 @@ class PMPVRepository(Protocol):
 
 
 class SRRepository(Protocol):
-    """Porta de saída para o módulo SR (Saldo Regulatório).
+    """Porta de saída para o módulo SR (Saldo Remanescente).
 
     Cobre tanto a sessão simples VP/VF (histórico) quanto o SR trimestral
     (VP/VF/PR/SELIC/SR-anterior por mês, ver Src/Views/tela_sr.py).
