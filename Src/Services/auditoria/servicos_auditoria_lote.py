@@ -365,9 +365,18 @@ def conferir_planilha(caminho: str, meses: list[str]) -> dict:
     return {"ok": True, "modelo": tipo, "modelo_rotulo": rotulo, "meses": linhas, "aviso": aviso}
 
 
-def salvar(periodo: str, itens: list[XMLItem]) -> dict:
+MOTIVO_NOTA_TARDIA = "Nota que só chega depois do período: conferir e regularizar quando chegar"
+
+
+def salvar(periodo: str, itens: list[XMLItem], faltantes: list[dict] | None = None,
+           decisao: str | None = None, motivo: str | None = None) -> dict:
     """Grava o CGR líquido do período (consolidação → recalcula RPV) e
-    substitui os itens auditados do período."""
+    substitui os itens auditados do período.
+
+    `faltantes`: notas que a comparação achou só na planilha. Com elas, `decisao` é obrigatória:
+    "incluir" (entram no CGR como notas digitadas, com aviso de que chegam depois do período) ou
+    "seguir_sem" (grava sem elas). A decisão fica em `auditoria_pendencias` e na trilha.
+    Gravar sem `faltantes` limpa as pendências antigas do mês (as notas dele foram trocadas)."""
     from Src.Database.database import DatabasePMPV
     from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
 
@@ -377,12 +386,48 @@ def salvar(periodo: str, itens: list[XMLItem]) -> dict:
         raise ValueError(f"Período inválido: “{periodo}”. Escreva o mês com 3 letras e o ano com 4 dígitos, por exemplo Jan/2026.")
     if not itens:
         raise ValueError("Não há notas auditadas na lista para salvar. Audite a pasta do mês primeiro.")
+    faltantes = faltantes or []
+    if faltantes and decisao not in ("incluir", "seguir_sem"):
+        raise ValueError(
+            f"A comparação achou {len(faltantes)} nota(s) só na planilha. Escolha antes de gravar: "
+            "incluir no cálculo (chega depois do período) ou seguir sem elas.")
+    incluir = bool(faltantes) and decisao == "incluir"
+    motivo = (motivo or "").strip()
+    if incluir and len(motivo) < 5:
+        raise ValueError("Escreva o motivo de incluir a nota à mão (ex.: a nota só chega depois do período).")
     cgr = calcular_totais(itens)["cgr_liquido"]
+    digitadas: list[dict] = []
+    if incluir:
+        existentes = {(i.empresa.casefold(), _normalizar_numero_nota(i.numero)) for i in itens}
+        for f in faltantes:
+            empresa, numero = str(f["empresa"]).strip(), str(f["numero"]).strip()
+            if (empresa.casefold(), _normalizar_numero_nota(numero)) in existentes:
+                raise ValueError(f"A nota {numero} de {empresa} já está nas notas auditadas: não dá para incluí-la de novo.")
+            if not f.get("cgr_liquido"):
+                raise ValueError(f"A nota {numero} de {empresa} está sem CGR na planilha: não dá para incluí-la no cálculo.")
+            motivo_nota = f"{motivo} (planilha, linha {f['linha_excel']})" if f.get("linha_excel") else motivo
+            tipo = f.get("tipo") or ("CT-e" if empresa_integra_cgr(empresa) else "NF-e")
+            digitadas.append({"empresa": empresa, "tipo": tipo, "numero": numero, "valor_total": float(f.get("valor_total") or 0.0),
+                              "volume_total": float(f.get("volume_total") or 0.0), "cgr_liquido": float(f["cgr_liquido"]),
+                              "origem": ORIGEM_DIGITADA, "motivo": motivo_nota})
+        cgr += sum(d["cgr_liquido"] for d in digitadas)
     with ServicosConsolidacao() as consolidacao:
         rpv = consolidacao.salvar_cgr(periodo, cgr)["rpv"]
     with DatabasePMPV() as db:
         db.salvar_auditoria_itens(periodo, itens_para_banco(itens))
-    return {"cgr_liquido": cgr, "rpv": rpv, "qtd_itens": len(itens)}
+        for d in digitadas:
+            db.incluir_auditoria_item(periodo, d)
+        db.substituir_pendencias_auditoria(
+            periodo, "incluida" if incluir else "sem_a_nota" if faltantes else None,
+            [{"empresa": str(f["empresa"]).strip(), "numero": str(f["numero"]).strip(), "cgr_liquido": f.get("cgr_liquido")} for f in faltantes],
+            motivo if incluir else "Gravado sem a nota: ela está só na planilha")
+    return {"cgr_liquido": cgr, "rpv": rpv, "qtd_itens": len(itens) + len(digitadas)}
+
+
+def _pendencia_para_api(p: dict) -> dict:
+    return {"empresa": p["empresa"], "numero": p["numero"], "cgr_liquido": float(p.get("cgr_liquido") or 0.0),
+            "decisao": p["decisao"], "motivo": p.get("motivo") or "", "usuario_nome": p.get("usuario_nome"),
+            "data_hora": (p.get("data_hora") or "")[:16] or None}
 
 
 def historico() -> list[dict]:
@@ -399,6 +444,7 @@ def historico() -> list[dict]:
                 "qtd_notas": len(itens),
                 "cgr_gravado": float(cons.get("cgr") or 0.0),
                 "data_atualizacao": (cons.get("data_atualizacao") or "")[:16],
+                "pendencias": [_pendencia_para_api(p) for p in db.listar_pendencias_auditoria(periodo)],
             })
     from Src.common.periodos import ordenar_historico
     return ordenar_historico(linhas)

@@ -389,6 +389,21 @@ class DatabasePMPV:
         for coluna, tipo in (("usuario_id", "INTEGER"), ("usuario_nome", "TEXT"), ("usuario_email", "TEXT"),
                              ("perfil", "TEXT"), ("acao", "TEXT"), ("motivo", "TEXT")):
             self._garantir_coluna("historico_alteracoes", coluna, tipo)
+        # Notas que só estavam na planilha na hora de gravar a Auditoria CGR e a decisão do analista:
+        # "incluida" (entrou no CGR, chega depois do período) ou "sem_a_nota" (gravado sem ela).
+        self.cursor.execute("""
+            CREATE TABLE IF NOT EXISTS auditoria_pendencias (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                periodo       TEXT NOT NULL,
+                empresa       TEXT NOT NULL,
+                numero        TEXT NOT NULL,
+                cgr_liquido   REAL DEFAULT 0,
+                decisao       TEXT NOT NULL,
+                motivo        TEXT DEFAULT '',
+                usuario_nome  TEXT,
+                data_hora     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         # Índices para consultas frequentes por período e empresa
         _indexes = [
             ("idx_historico_periodo",    "historico_alteracoes", "periodo"),
@@ -648,9 +663,12 @@ class DatabasePMPV:
             self._inserir_na_trilha(tabela, periodo, campo, ant, float(novo), origem)
 
     def _inserir_na_trilha(self, tabela: str, periodo: str, campo: str, antigo: float | None,
-                           novo: float | None, origem: str) -> None:
-        """Uma linha da trilha, com quem gravou quando a API identificou o usuário. Sem commit."""
-        ator = _ATOR_ALTERACAO.get() or {}
+                           novo: float | None, origem: str, motivo: str | None = None) -> None:
+        """Uma linha da trilha, com quem gravou quando a API identificou o usuário. Sem commit.
+        `motivo` (opcional) vale no lugar do motivo do ator: é a frase da própria anotação."""
+        ator = {**(_ATOR_ALTERACAO.get() or {})}
+        if motivo:
+            ator["motivo"] = motivo
         self.cursor.execute(
             "INSERT INTO historico_alteracoes (tabela, periodo, campo, valor_antigo, valor_novo, origem, "
             "usuario_id, usuario_nome, usuario_email, perfil, acao, motivo) "
@@ -1044,6 +1062,38 @@ class DatabasePMPV:
         ))
         self.conn.commit()
         return int(self.cursor.lastrowid)
+
+    def substituir_pendencias_auditoria(self, periodo: str, decisao: str | None, notas: List[Dict], motivo: str = "") -> None:
+        """Troca as pendências do mês pelas desta gravação (lista vazia = nenhuma pendência) e anota
+        cada uma na trilha (consolidacao, campo "nota_faltante", valor = CGR da nota). Faz o commit."""
+        periodo = self._normalizar_periodo(periodo)
+        variantes = self._variantes_periodo(periodo)
+        marcas = ", ".join("?" for _ in variantes)
+        self.cursor.execute(f"DELETE FROM auditoria_pendencias WHERE periodo IN ({marcas})", variantes)
+        nome = (_ATOR_ALTERACAO.get() or {}).get("nome")
+        for n in notas:
+            cgr = float(n.get("cgr_liquido") or 0.0)
+            self.cursor.execute(
+                "INSERT INTO auditoria_pendencias (periodo, empresa, numero, cgr_liquido, decisao, motivo, usuario_nome) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (periodo, n["empresa"], n["numero"], cgr, decisao, motivo, nome),
+            )
+            frase = (f"Nota {n['numero']} de {n['empresa']} incluída no CGR; chega depois do período, conferir e regularizar"
+                     if decisao == "incluida" else f"Gravado sem a nota {n['numero']} de {n['empresa']}, que está só na planilha")
+            self._inserir_na_trilha("consolidacao", periodo, "nota_faltante", None, cgr, "nota_faltante", frase)
+        self.conn.commit()
+
+    def listar_pendencias_auditoria(self, periodo: str | None = None) -> List[Dict]:
+        """Pendências de nota faltante gravadas (todas, ou só as do mês)."""
+        if periodo:
+            variantes = self._variantes_periodo(periodo)
+            if not variantes:
+                return []
+            marcas = ", ".join("?" for _ in variantes)
+            self.cursor.execute(f"SELECT * FROM auditoria_pendencias WHERE periodo IN ({marcas}) ORDER BY id", variantes)
+        else:
+            self.cursor.execute("SELECT * FROM auditoria_pendencias ORDER BY periodo, id")
+        return [dict(r) for r in self.cursor.fetchall()]
 
     def remover_item_do_periodo(self, tabela: str, periodo: str, item_id: int) -> bool:
         """Apaga UMA nota gravada (pelo id) se ela é do período. True = apagou.

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -99,9 +99,36 @@ class ProcessarAuditoriaResponse(BaseModel):
     erros: list[str] = []   # frases de erro para o site (OCR suspeito, CGR x planilha)
 
 
+class NotaFaltante(BaseModel):
+    """Nota que a comparação achou só na planilha (números da planilha)."""
+    empresa: str
+    numero: str
+    cgr_liquido: float
+    valor_total: float | None = None
+    volume_total: float | None = None
+    linha_excel: int | None = None
+    tipo: str | None = None
+
+
+class PendenciaNota(BaseModel):
+    """Nota faltante e o que o analista decidiu ao gravar o mês."""
+    empresa: str
+    numero: str
+    cgr_liquido: float
+    decisao: Literal["incluida", "sem_a_nota"]
+    motivo: str = ""
+    usuario_nome: str | None = None
+    data_hora: str | None = None
+
+
 class SalvarAuditoriaRequest(BaseModel):
     periodo: str
     itens: list[ItemAuditoria]
+    # Notas que a comparação achou só na planilha. Com `faltantes`, a decisão é obrigatória:
+    # "incluir" (entram no CGR, chegam depois do período) ou "seguir_sem" (grava sem elas).
+    faltantes: list[NotaFaltante] = []
+    decisao_faltantes: Literal["incluir", "seguir_sem"] | None = None
+    motivo_faltantes: str | None = None   # obrigatório ao incluir (mesma regra do /incluir-nota)
 
 
 class SalvarAuditoriaResponse(BaseModel):
@@ -169,6 +196,7 @@ class HistoricoAuditoriaLinha(BaseModel):
     cgr_gravado: float
     data_atualizacao: str
     periodo_valido: bool = True  # False: período inválido gravado (ex.: "Teste2")
+    pendencias: list[PendenciaNota] = []  # nota que estava só na planilha quando o mês foi gravado
 
 
 class DiferencaNota(BaseModel):

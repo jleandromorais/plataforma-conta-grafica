@@ -197,7 +197,12 @@ def salvar(payload: SalvarAuditoriaRequest) -> SalvarAuditoriaResponse:
     """Grava o CGR (recalculado aqui a partir das notas) e os itens do período."""
     if not is_periodo_valido(payload.periodo):
         raise ValueError("Período inválido. Escolha o mês e o ano, por exemplo Jan/2026.")
-    salvo = lote.salvar(payload.periodo, [_item_da_api(i) for i in payload.itens])
+    itens = [_item_da_api(i) for i in payload.itens]
+    if payload.faltantes:
+        salvo = lote.salvar(payload.periodo, itens, [f.model_dump() for f in payload.faltantes],
+                            payload.decisao_faltantes, payload.motivo_faltantes)
+    else:
+        salvo = lote.salvar(payload.periodo, itens)
     # O CGR mudou o SCG do mês: SR, PR e PV ficam como estão; a prévia vai em `cascata`.
     return SalvarAuditoriaResponse(**salvo, cascata=servicos_cascata.previa_sem_falhar([payload.periodo]))
 
