@@ -41,6 +41,24 @@ class CicloTrimestrePR(BaseModel):
     chave_pv: str
 
 
+class CicloTrimestreDoCiclo(BaseModel):
+    """Trimestre do ciclo (Nov–Jan, Fev–Abr, Mai–Jul, Ago–Out) que cobre algum mês do trimestre apurado."""
+    rotulo: str                   # "Fev a Abr/2026"; se cruza o ano, "Nov/2026 a Jan/2027"
+    meses_cobertos: list[str]     # só os meses do trimestre apurado que ele cobre
+    pronto: bool                  # PMPV salvo em todos os meses cobertos
+
+
+class CicloEtapa(BaseModel):
+    """Um dos 9 passos do Painel (mesma lista e mesma numeração do front: utils/etapasDoCiclo.ts)."""
+    numero: int                   # 1 a 9
+    chave: str                    # pmpv | auditoria | cgf | ret | rp | scg | sr | pr | pv
+    estado: EstadoPasso
+    motivo: str                   # frase em português
+    rota: str                     # tela da etapa: "/pmpv", "/cgf"...
+    meses_que_faltam: list[str] = []          # só nas etapas mensais (1 a 6)
+    trimestres_do_ciclo: list[CicloTrimestreDoCiclo] = []   # só no passo 1 (pmpv)
+
+
 class CicloSituacao(BaseModel):
     trimestre: str                # "Jul/2026_Set/2026"
     meses: list[str]
@@ -49,3 +67,5 @@ class CicloSituacao(BaseModel):
     pmpv_novo: CicloPmpvNovo
     passos: list[CicloPasso]
     proximo_passo: str | None = None   # chave do 1º passo que não está pronto; None = tudo pronto
+    # Aditivo: os 9 passos do Painel. O site antigo ignora; o novo cai no cálculo local se vier vazio.
+    etapas: list[CicloEtapa] = []
