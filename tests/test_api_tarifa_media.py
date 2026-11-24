@@ -43,7 +43,8 @@ def test_mb_ausente_da_tarifa_nula_e_aviso(client, banco):
     assert d["margens"] == [{"ano": 2027, "mb": None, "origem": "ausente"}]
     assert d["tarifas"] == [{"ano": 2027, "mb": None, "tarifa_media": None}]
     assert d["aviso"] and "2027" in d["aviso"]
-    assert d["motivo"] and "MB" in d["motivo"]
+    assert d["motivo"] is None            # a explicação é uma só: o aviso (sem repetir no motivo)
+    assert "Falta a MB de 2027" in d["aviso"]
     assert d["cruza_ano"] is False and d["pv_gravado"] == 1.0
 
 

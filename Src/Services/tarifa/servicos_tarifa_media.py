@@ -47,8 +47,7 @@ def tarifa_media_do_trimestre(trimestre: str, servico_pv: ServicosPV) -> dict:
     sem_mb = [str(m["ano"]) for m in margens if m["mb"] is None]
     if pv is None:
         motivo = _MOTIVO_SEM_PV
-    elif sem_mb:
-        motivo = f"informe a MB de {', '.join(sem_mb)} (margem de distribuição) no PMPV"
+    # MB faltando: quem explica é o `aviso` (uma frase só). O `motivo` fica para o PV não gravado.
     if sem_mb:
         aviso = (f"Falta a MB de {', '.join(sem_mb)}: sem ela não há tarifa média desse ano. "
                  "Informe a MB do ano na tela PMPV.")
