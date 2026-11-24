@@ -38,3 +38,14 @@ def supridor_canonico(nome: Any) -> str:
         if chave in tok:
             return canon
     return str(nome or "").strip() or "?"
+
+
+# Empresas que SÓ SUBTRAEM do CGR: o que a Copergás emite (venda) para reduzir penalidades e
+# encargos de capacidade. Aceita Portifólio/Portfólio/Portfolio (token() tira acento e pontuação).
+_SO_SUBTRAI = ("balanceamento",)
+
+
+def empresa_so_subtrai(nome: Any) -> bool:
+    """True se toda nota desta empresa (pasta/coluna) abate o CGR do mês."""
+    tok = token(nome)
+    return any(chave in tok for chave in _SO_SUBTRAI)

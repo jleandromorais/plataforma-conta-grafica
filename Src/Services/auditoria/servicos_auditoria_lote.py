@@ -24,6 +24,7 @@ from Src.common.periodos import ano_do_caminho
 from Src.common.duplicatas import possiveis_duplicatas_por_valor
 from Src.Services.comparacao.comparador_conta_grafica import _normalizar_numero_nota
 from Src.Services.auditoria.servicos_auditoria import RegrasAuditoria, XMLItem, empresa_integra_cgr
+from Src.Services.auditoria.supridores import empresa_so_subtrai
 
 logger = logging.getLogger(__name__)
 
@@ -60,10 +61,26 @@ def periodo_do_caminho(caminho: str) -> str:
 # palavras do Front_end/src/utils/pastaCiclo.ts): encargos (RET/EAT), penalidades
 # (RP/TOP) e CGF. Não são empresas; se entrassem, viravam "notas" do CGR.
 _PASTA_OUTRA_ETAPA = re.compile(
-    r"^ret\b|\beat\b|encargos? de transporte|^rp\b|penalidade|\btop\b|receita|despesa|\bcgf\b|total mensal"
+    r"^termos?$|^ret\b|\beat\b|encargos? de transporte|^rp\b|penalidade|\btop\b|receita|despesa|\bcgf\b|total mensal"
 )
 # Pasta que só embrulha as empresas ("Nota Fiscal", "Notas Fiscais", "NFs", "NF-e").
 _PASTA_DE_NOTAS = re.compile(r"\bnotas? fisca|\bnfs?\b|\bnf-?e\b")
+
+
+def _pasta_ignorada(arquivo: Path, raiz: Path) -> bool:
+    """Arquivo dentro de subpasta "Termos" ou "ESTORNO..." (qualquer nível, abaixo da pasta da empresa).
+
+    Termos escaneados viravam nota "N/A" fantasma; o estorno entra só por lançamento manual
+    ("Incluir esta nota"), com o sinal certo, nunca lido do PDF."""
+    try:
+        partes = arquivo.relative_to(raiz).parts[:-1]
+    except ValueError:
+        return False
+    for parte in partes:
+        nome = _sem_acento(parte).lower().strip()
+        if re.fullmatch(r"termos?", nome) or nome.startswith("estorno"):
+            return True
+    return False
 
 
 def pasta_das_empresas(base: Path) -> tuple[Path, list[str], list[str]]:
@@ -102,10 +119,22 @@ def integra_cgr(item: XMLItem) -> bool:
     return item.tipo == "NF-e" or empresa_integra_cgr(item.empresa)
 
 
+def sinal_cgr(item: XMLItem) -> int:
+    """+1 soma no CGR, -1 abate. Fonte ÚNICA do sinal (totais, gravação, prova real, comparadores).
+
+    Abate: devolução (pelo caminho) e empresa que só subtrai (Balanceamento de Portfólio).
+    Devolução dentro do Balanceamento inverte as duas vezes (+1): estorna o abatimento."""
+    return (-1 if eh_devolucao(item) else 1) * (-1 if empresa_so_subtrai(item.empresa) else 1)
+
+
+def sem_numero(item: XMLItem) -> bool:
+    """Nota de número ilegível ("N/A" do OCR): não dá para conferir nem comparar."""
+    return not _normalizar_numero_nota(item.numero)
+
+
 def cgr_liquido_item(item: XMLItem) -> float:
-    """Compra s/tributos do documento, NEGATIVA quando é devolução."""
-    valor = RegrasAuditoria.calcular_s_tributos(item.valor_total, item.icms_taxa)
-    return -valor if eh_devolucao(item) else valor
+    """Compra s/tributos do documento, NEGATIVA quando abate (devolução ou Balanceamento)."""
+    return sinal_cgr(item) * RegrasAuditoria.calcular_s_tributos(item.valor_total, item.icms_taxa)
 
 
 # ── Leitura dos arquivos ─────────────────────────────────────────────────────
@@ -164,16 +193,24 @@ def auditar_empresa(
     """
     xmls = list({p.resolve() for p in pasta_empresa.rglob("*") if p.suffix.lower() == ".xml"})
     pdfs = list({p.resolve() for p in pasta_empresa.rglob("*") if p.suffix.lower() == ".pdf"})
+    raiz = pasta_empresa.resolve()
+    ignorados = [p for p in xmls + pdfs if _pasta_ignorada(p, raiz)]
+    xmls = [p for p in xmls if p not in ignorados]
+    pdfs = [p for p in pdfs if p not in ignorados]
     itens: list[XMLItem] = []
     notas_xml: set[str] = set()
     valores_xml: set[float] = set()
     n_xml = n_pdf = 0
-    raiz = pasta_empresa.resolve()
 
     def anotar(arquivo: Path, gravidade: str, codigo: str, mensagem: str, tecnico: str = "") -> None:
         if problemas is not None:
             nome = arquivo.relative_to(raiz).as_posix() if arquivo.is_relative_to(raiz) else arquivo.name
             problemas.append(problema(nome, empresa, gravidade, codigo, mensagem, tecnico or None))
+
+    if ignorados and problemas is not None:
+        problemas.append(problema("", empresa, "info", "pasta_ignorada",
+                                  f"{len(ignorados)} arquivo(s) em pasta \"Termos\" ou \"Estorno\" não foram lidos. "
+                                  "Estorno entra só por lançamento manual (Incluir esta nota)."))
 
     if not xmls and not pdfs and problemas is not None:
         problemas.append(problema("", empresa, "aviso", "empresa_sem_notas",
@@ -253,7 +290,7 @@ def deduplicar(itens: list[XMLItem]) -> list[XMLItem]:
 def calcular_totais(itens: list[XMLItem]) -> dict:
     nfes = [i for i in itens if i.tipo == "NF-e"]
     ctes = [i for i in itens if i.tipo == "CT-e"]
-    do_cgr = [i for i in itens if integra_cgr(i)]
+    do_cgr = [i for i in itens if integra_cgr(i) and not sem_numero(i)]
 
     por_empresa: dict[str, list[XMLItem]] = defaultdict(list)
     for i in itens:
@@ -263,6 +300,8 @@ def calcular_totais(itens: list[XMLItem]) -> dict:
         "qtd_nfe": len(nfes),
         "qtd_cte": len(ctes),
         "qtd_devolucoes": sum(1 for i in itens if eh_devolucao(i)),
+        # Número ilegível (OCR "N/A"): fora do CGR até o analista decidir; `salvar` recusa gravar com ele.
+        "qtd_sem_numero": sum(1 for i in itens if integra_cgr(i) and sem_numero(i)),
         "valor_total_nfe": sum(i.valor_total for i in nfes),
         "valor_total_cte": sum(i.valor_total for i in ctes),
         "valor_total_geral": sum(i.valor_total for i in itens),
@@ -276,7 +315,7 @@ def calcular_totais(itens: list[XMLItem]) -> dict:
                 "qtd_cte": sum(1 for i in lista if i.tipo == "CT-e"),
                 "valor_total": sum(i.valor_total for i in lista),
                 # Só o que entra no CGR — a soma das empresas bate com o total.
-                "cgr_liquido": sum(cgr_liquido_item(i) for i in lista if integra_cgr(i)),
+                "cgr_liquido": sum(cgr_liquido_item(i) for i in lista if integra_cgr(i) and not sem_numero(i)),
                 "frete_fora_do_cgr": sum(i.valor_total for i in lista if not integra_cgr(i)),
             }
             for emp, lista in sorted(por_empresa.items())
@@ -386,6 +425,11 @@ def salvar(periodo: str, itens: list[XMLItem], faltantes: list[dict] | None = No
         raise ValueError(f"Período inválido: “{periodo}”. Escreva o mês com 3 letras e o ano com 4 dígitos, por exemplo Jan/2026.")
     if not itens:
         raise ValueError("Não há notas auditadas na lista para salvar. Audite a pasta do mês primeiro.")
+    sem_num = [i for i in itens if integra_cgr(i) and sem_numero(i)]
+    if sem_num:
+        raise ValueError(
+            f"{len(sem_num)} nota(s) ficaram sem número (leitura do PDF falhou) e não podem entrar no CGR sem você decidir. "
+            "Envie o XML delas ou tire o PDF da pasta e audite de novo.")
     faltantes = faltantes or []
     if faltantes and decisao not in ("incluir", "seguir_sem"):
         raise ValueError(
@@ -622,7 +666,8 @@ def itens_gravados_como_xml(gravados: list[dict]) -> list[XMLItem]:
             valor_total=valor, icms=float(g.get("icms") or 0.0), icms_taxa=taxa,
             pis=float(g.get("pis") or 0.0), cofins=float(g.get("cofins") or 0.0),
             volume=int(round(vol)), status="", volume_total=vol,
-            caminho="devolucao" if cgr < 0 else "",
+            # O sinal do Balanceamento vem da empresa; só o que contraria isso vira "devolução".
+            caminho="devolucao" if (cgr < 0) != empresa_so_subtrai(g.get("empresa")) else "",
         ))
     return itens
 

@@ -55,8 +55,8 @@ def aviso_total(avisos: list[str], fonte: str, auditoria: float, referencia: flo
 # ── Notas por supridor ───────────────────────────────────────────────────────
 
 def _sinal(item: XMLItem) -> float:
-    from Src.Services.auditoria.servicos_auditoria_lote import eh_devolucao
-    return -1.0 if eh_devolucao(item) else 1.0
+    from Src.Services.auditoria.servicos_auditoria_lote import sinal_cgr
+    return float(sinal_cgr(item))
 
 
 def agrupar_por_supridor(itens: list[XMLItem]) -> dict[str, list[XMLItem]]:

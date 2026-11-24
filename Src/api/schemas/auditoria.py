@@ -41,6 +41,7 @@ class TotaisAuditoria(BaseModel):
     qtd_nfe: int
     qtd_cte: int
     qtd_devolucoes: int
+    qtd_sem_numero: int = 0   # notas de número ilegível (OCR "N/A"): fora do CGR; gravar fica bloqueado
     valor_total_geral: float
     icms_cgr: float
     cgr_liquido: float
