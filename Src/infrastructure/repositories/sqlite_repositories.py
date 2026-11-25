@@ -187,6 +187,9 @@ class SqlitePRRepository(PRRepository):
     def salvar_pr(self, periodo: str, scg: float, sr: float, vp: float, pr: float):
         return self.db.salvar_pr(periodo, scg, sr, vp, pr)
 
+    def salvar_pr_manual(self, periodo: str, pr: float, motivo: str) -> None:
+        return self.db.salvar_pr_manual(periodo, pr, motivo)
+
     def contar_pr(self, periodo: str) -> int:
         return self.db.contar_pr(periodo)
 

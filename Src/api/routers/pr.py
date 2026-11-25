@@ -3,9 +3,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from Src.api.deps import get_servicos_pr
-from Src.api.perfis import anotar_motivo
+from Src.api.perfis import anotar_motivo, escolha_com_motivo
 from Src.api.schemas.periodos import LimpezaPeriodoResponse
 from Src.api.schemas.pr import (
+    PRManualRequest,
     PRResultado,
     PRSalvarRequest,
     PRSalvarResponse,
@@ -69,6 +70,38 @@ def salvar(
     cascata = servicos_cascata.previa_sem_falhar(meses_da_chave_pr(payload.periodo), a_partir_de="pv")
     legado = servicos_cascata.pv_automatico_legado(cascata)
     return PRSalvarResponse(pr=pr, pv_automatico=legado[0] if legado else None, cascata=cascata)
+
+
+@router.post("/manual", response_model=PRSalvarResponse)
+def salvar_manual(
+    payload: PRManualRequest,
+    servico: ServicosPR = Depends(get_servicos_pr),
+) -> PRSalvarResponse:
+    """Grava o PR que o analista DIGITOU para o trimestre da tarifa (ex.: Fev - Abr/2026 = -0,0321), quando
+    não há PR calculado. O motivo é obrigatório e fica na trilha com a origem "manual" e o nome de quem gravou.
+    Não refaz a apuração e não mexe no cálculo automático. Voltar ao automático: DELETE /pr."""
+    escolha_com_motivo(payload.motivo)  # com perfis ativos: só analista e com motivo; sempre anota o motivo na trilha
+    pr = servico.salvar_pr_manual(payload.periodo, payload.pr, payload.motivo)
+    # Como no /pr/salvar: o PV do trimestre NÃO é regravado; a prévia vai em `cascata`.
+    cascata = servicos_cascata.previa_sem_falhar(meses_da_chave_pr(payload.periodo), a_partir_de="pv")
+    return PRSalvarResponse(pr=pr, cascata=cascata)
+
+
+@router.delete("/manual", response_model=LimpezaPeriodoResponse)
+def apagar_manual(
+    periodo: str,
+    aplicar: bool = False,
+    motivo: str | None = None,
+    servico: ServicosPR = Depends(get_servicos_pr),
+) -> LimpezaPeriodoResponse:
+    """Volta ao PR automático: apaga só o PR DIGITADO à mão do trimestre da tarifa (qualquer analista, com motivo).
+    Por padrão é SIMULAÇÃO (aplicar=false). O PV do trimestre não é tocado."""
+    if aplicar:
+        escolha_com_motivo(motivo)
+    try:
+        return LimpezaPeriodoResponse(**servico.apagar_pr_manual(periodo, motivo, aplicar=aplicar))
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.delete("", response_model=LimpezaPeriodoResponse)

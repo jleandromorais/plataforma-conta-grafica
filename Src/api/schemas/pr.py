@@ -12,6 +12,11 @@ class PRResultado(BaseModel):
     sr: float
     vp: float
     pr: float
+    # PR digitado à mão (POST /pr/manual): quem, quando e por quê. No PR automático vêm em branco.
+    origem: str = "automatico"
+    motivo: str = ""
+    usuario_nome: str = ""
+    data_atualizacao: str = ""
 
 
 class PRTrimestralRequest(BaseModel):
@@ -24,6 +29,13 @@ class PRSalvarRequest(BaseModel):
     scg: float | None = None
     sr: float | None = None
     vp: float | None = None
+
+
+class PRManualRequest(BaseModel):
+    """PR digitado pelo analista (POST /pr/manual). O motivo é obrigatório (5 letras ou mais)."""
+    periodo: str  # chave do trimestre da tarifa, ex.: "Fev - Abr/2026"
+    pr: float     # R$/m³, aceita negativo; gravado em 4 casas
+    motivo: str = ""
 
 
 class PRSalvarResponse(BaseModel):

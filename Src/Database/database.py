@@ -296,6 +296,11 @@ class DatabasePMPV:
             )
         """)
 
+        # PR digitado à mão (POST /pr/manual): origem "manual", motivo e quem gravou. PR automático deixa em branco.
+        self._garantir_coluna("pr_resultados", "origem", "TEXT DEFAULT ''")
+        self._garantir_coluna("pr_resultados", "motivo", "TEXT DEFAULT ''")
+        self._garantir_coluna("pr_resultados", "usuario_nome", "TEXT DEFAULT ''")
+
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS pv_resultados (
                 periodo          TEXT PRIMARY KEY,
@@ -1297,6 +1302,21 @@ class DatabasePMPV:
             INSERT OR REPLACE INTO pr_resultados (periodo, scg, sr, vp, pr, data_atualizacao)
             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         """, (periodo, scg, sr, vp, pr))
+        self.conn.commit()
+
+    def salvar_pr_manual(self, periodo: str, pr: float, motivo: str) -> None:
+        """Grava o PR DIGITADO pelo analista: origem "manual", motivo e quem gravou. SCG, SR e VP ficam em 0
+        (não houve apuração). Vai para a trilha com origem "manual" e o motivo. Quem chama já validou a entrada."""
+        periodo = self._normalizar_periodo(periodo)
+        antigo = self._primeiro_por_periodo("pr_resultados", periodo)
+        ant = None if (antigo or {}).get("pr") is None else float(antigo["pr"])
+        ator = ator_da_alteracao() or {}
+        if ant is None or abs(ant - float(pr)) > _TOLERANCIA_ALTERACAO:
+            self._inserir_na_trilha("pr_resultados", periodo, "pr", ant, float(pr), "manual", motivo)
+        self.cursor.execute("""
+            INSERT OR REPLACE INTO pr_resultados (periodo, scg, sr, vp, pr, data_atualizacao, origem, motivo, usuario_nome)
+            VALUES (?, 0, 0, 0, ?, CURRENT_TIMESTAMP, 'manual', ?, ?)
+        """, (periodo, pr, motivo, ator.get("nome") or ""))
         self.conn.commit()
 
     def buscar_pr(self, periodo: str) -> Dict:
