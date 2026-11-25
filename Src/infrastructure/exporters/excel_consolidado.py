@@ -404,7 +404,7 @@ class ExcelConsolidado:
         ExcelConsolidado._sheet_pmpv(wb, db, pmpv_sessoes, meses_pmpv)
         ExcelConsolidado._sheet_progresso(wb, execucoes, periodo)
         for ws in wb.worksheets:
-            if ws.title not in ("SCG", "SR", "PR", "PV"):
+            if ws.title not in ("SCG", "SR", "PR", "PV", "Conferência"):
                 _arpe.aplicar_tema(ws)
 
         # A mensagem ao usuário é exibida por quem chamou (ou pelo tratador
@@ -453,6 +453,7 @@ class ExcelConsolidado:
         _resultados_nt.sheet_sr(wb, meses, sr)
         _resultados_nt.sheet_pr(wb, pr)
         _resultados_nt.sheet_pv(wb, pv, meses_pr)
+        _resultados_nt.sheet_conferencia(wb, meses, pr, pv)
 
     # ── Sheet 1: Resumo Executivo ────────────────────────────────────────────
 

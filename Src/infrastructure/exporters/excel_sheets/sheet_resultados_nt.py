@@ -18,6 +18,7 @@ def _aba(wb, nome: str, larguras: list[float], titulo: str, subtitulo: str):
     if ws.max_row == 1 and ws["A1"].value is None:
         arpe.preparar(ws, len(larguras), larguras)
         return ws, arpe.titulo(ws, titulo, subtitulo, len(larguras))
+    ws.freeze_panes = None  # 2º bloco: o cabeçalho congelado seria do trimestre errado
     return ws, ws.max_row + 3
 
 
@@ -134,3 +135,41 @@ def sheet_pv(wb, pv: dict | None, meses_pr: list[str]) -> None:
     arpe.linha(ws, r + 3, ["PV = PMPV + PR", "R$/m³", pv["pv"]], [None, None, arpe.TARIFA], "total")
     if pv.get("avisos"):
         arpe.nota(ws, r + 5, "Avisos: " + " ".join(pv["avisos"]), 3)
+
+
+def sheet_conferencia(wb, meses: list[str], pr: dict | None, pv: dict | None) -> None:
+    """Prova de contas do trimestre com fórmulas do Excel (SCG + SR → PR → PV).
+    Os valores vêm dos mesmos dados das abas SCG/SR/PR/PV; as contas são refeitas pelo Excel."""
+    ws, r = _aba(wb, "Conferência", [54, 18, 18, 16, 14], "Conferência dos números",
+                 "Prova de contas feita por fórmulas do Excel: SCG + SR = Saldo a Recuperar; "
+                 "Saldo ÷ VP = PR; PMPV + PR = PV.")
+    r = _bloco(ws, r, f"Trimestre apurado: {meses[0]} a {meses[-1]}", 5)
+    if not pr or not pv:
+        arpe.nota(ws, r, "PR ou PV não calculado: não há o que conferir.", 5)
+        return
+    arpe.cabecalho(ws, r, ["VALOR INFORMADO", "UNIDADE", "VALOR"])
+    dados = [("SCG com SELIC", "R$", pr["scg_selic"], arpe.BRL), ("SR com SELIC", "R$", pr["sr"], arpe.BRL),
+             ("Saldo Total a Recuperar (Quadro 7)", "R$", pr["saldo_total"], arpe.BRL),
+             ("VP — Volume Prospectivo", "m³", pr["vp"], arpe.VOLUME),
+             ("PR (Quadro 7)", "R$/m³", pr["pr"], arpe.TARIFA), ("PMPV (Quadro 8)", "R$/m³", pv["pmpv"], arpe.TARIFA),
+             ("PR (Quadro 8)", "R$/m³", pv["pr"], arpe.TARIFA), ("PV (Quadro 8)", "R$/m³", pv["pv"], arpe.TARIFA)]
+    for i, (rot, un, v, fmt) in enumerate(dados, start=1):
+        arpe.linha(ws, r + i, [rot, un, v], [None, None, fmt], alternada=i % 2 == 0)
+    scg, sr, saldo, vp, pr7, pmpv, pr8, pv8 = (f"C{r + i}" for i in range(1, 9))
+    r += len(dados) + 2
+    arpe.cabecalho(ws, r, ["VERIFICAÇÃO", "CALCULADO", "INFORMADO", "DIFERENÇA", "SITUAÇÃO"])
+    tol = arpe.TOLERANCIA
+    verificacoes = [
+        ("SCG + SR = Saldo Total a Recuperar", f"={scg}+{sr}", f"={saldo}", arpe.BRL, tol["R$"]),
+        ("Saldo Total ÷ VP = PR (4 casas)", f'=IF({vp}=0,0,ROUND({saldo}/{vp},4))', f"={pr7}", arpe.TARIFA, tol["R$/m³"]),
+        ("PMPV + PR = PV (4 casas)", f"=ROUND({pmpv}+{pr8},4)", f"={pv8}", arpe.TARIFA, tol["R$/m³"]),
+        ("PR do Quadro 7 = PR do Quadro 8", f"={pr7}", f"={pr8}", arpe.TARIFA, tol["R$/m³"]),
+    ]
+    for i, (rot, calc, inf, fmt, t) in enumerate(verificacoes, start=1):
+        n = r + i
+        arpe.linha(ws, n, [rot, 0, 0, 0, ""], [None, fmt, fmt, fmt, None], alternada=i % 2 == 0)
+        ws.cell(n, 2).value, ws.cell(n, 3).value = calc, inf
+        ws.cell(n, 4).value = f"=B{n}-C{n}"
+        ws.cell(n, 5).value = f'=IF(ABS(D{n})<={t},"Confere","Diverge")'
+    arpe.nota(ws, r + len(verificacoes) + 2,
+              "Tolerância: R$ 0,01 nos valores em reais e R$ 0,0001/m³ nas tarifas (arredondamento de 4 casas).", 5)

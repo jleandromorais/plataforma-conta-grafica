@@ -23,7 +23,9 @@ TEXTO_SUAVE = "595959"
 BRL = 'R$ #,##0.00;[Red]-R$ #,##0.00'
 TARIFA = '0.0000;[Red]-0.0000'
 VOLUME = '#,##0.00;[Red]-#,##0.00'
-PCT = '0.000000'
+# tolerância da prova de contas (arredondamento): reais e tarifas de 4 casas
+TOLERANCIA = {"R$": 0.01, "R$/m³": 0.000101}
+PCT = '0.000000"%"'  # o valor já está em %, só ganha o símbolo na tela
 
 _LADO = Side(style="thin", color=BORDA)
 _BORDA = Border(left=_LADO, right=_LADO, top=_LADO, bottom=_LADO)
@@ -38,14 +40,26 @@ def _font(bold=False, cor=TEXTO, tam=10, italico=False) -> Font:
     return Font(name="Calibri", bold=bold, color=cor, size=tam, italic=italico)
 
 
+def configurar_impressao(ws) -> None:
+    """Impressão padrão ARPE: A4 paisagem, 1 página de largura, margens estreitas,
+    centralizada, com o nome da aba e a página no rodapé."""
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = 9  # A4
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_margins.left = ws.page_margins.right = 0.5
+    ws.page_margins.top = ws.page_margins.bottom = 0.6
+    ws.print_options.horizontalCentered = True
+    ws.oddFooter.left.text = "&A"
+    ws.oddFooter.right.text = "Página &P de &N"
+
+
 def preparar(ws, ncols: int, larguras: list[float]) -> None:
     ws.sheet_view.showGridLines = False
     for i, w in enumerate(larguras, start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
-    ws.page_setup.orientation = "landscape"
-    ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 0
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    configurar_impressao(ws)
 
 
 def titulo(ws, texto: str, subtitulo: str, ncols: int) -> int:
@@ -70,6 +84,9 @@ def cabecalho(ws, linha: int, rotulos: list[str]) -> None:
         c.fill, c.font, c.border = _fill(AZUL), _font(True, "FFFFFF"), _BORDA
         c.alignment = Alignment(horizontal="left" if i == 1 else "center", vertical="center", wrap_text=True)
     ws.row_dimensions[linha].height = 20
+    if not getattr(ws, "_cabecalho_visto", False):  # só o 1º cabeçalho da aba
+        ws._cabecalho_visto = True
+        ws.freeze_panes = f"A{linha + 1}"
 
 
 def linha(ws, n: int, valores: list[Any], formatos: list[str | None], estilo: str = "normal", alternada=False) -> None:
@@ -149,14 +166,25 @@ def aplicar_tema(ws) -> None:
             if c.value is not None and c.coordinate not in mescladas:
                 larguras[c.column] = max(larguras.get(c.column, 0), _largura(c))
 
+    _congelar_cabecalho(ws, mescladas)
     for col, w in larguras.items():
         dim = ws.column_dimensions[get_column_letter(col)]
         if (dim.width or 8.43) < w:
             dim.width = min(w, 60)
-    ws.page_setup.orientation = "landscape"
-    ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 0
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    configurar_impressao(ws)
+
+
+def _congelar_cabecalho(ws, mescladas: set[str]) -> None:
+    """Congela até a 1ª linha de cabeçalho (2+ células azuis fora de mesclagem, nas
+    primeiras 15 linhas). Não mexe em aba que já tem painel congelado."""
+    if ws.freeze_panes is not None:
+        return
+    for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 15)):
+        azuis = [c for c in row if c.coordinate not in mescladas and c.value is not None
+                 and c.fill is not None and c.fill.fill_type == "solid" and _rgb(c.fill.fgColor) == AZUL]
+        if len(azuis) >= 2:
+            ws.freeze_panes = f"A{row[0].row + 1}"
+            return
 
 
 def _largura(c) -> float:
