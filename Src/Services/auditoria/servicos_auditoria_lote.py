@@ -483,9 +483,12 @@ def historico() -> list[dict]:
         for periodo in db.listar_periodos_auditoria():
             itens = db.listar_auditoria_itens(periodo) or []
             cons = db.buscar_consolidacao(periodo) or {}
+            digitadas = [g for g in itens if g.get("origem") == ORIGEM_DIGITADA]
             linhas.append({
                 "periodo": periodo,
                 "qtd_notas": len(itens),
+                "qtd_digitadas": len(digitadas),
+                "cgr_digitadas": sum(float(g.get("cgr_liquido") or 0.0) for g in digitadas if _integra_cgr_gravado(g)),
                 "cgr_gravado": float(cons.get("cgr") or 0.0),
                 "data_atualizacao": (cons.get("data_atualizacao") or "")[:16],
                 "pendencias": [_pendencia_para_api(p) for p in db.listar_pendencias_auditoria(periodo)],
@@ -560,6 +563,9 @@ def incluir_nota(periodo: str, *, empresa: str, numero: str, cgr_liquido: float,
     chave = (empresa.casefold(), _normalizar_numero_nota(numero))
     with DatabasePMPV() as db:
         atuais = db.listar_auditoria_itens(periodo) or []
+        if not atuais:
+            # Sem notas gravadas o CGR viraria só esta nota (ex.: o estorno de −481.319,89): grave o mês antes.
+            raise ValueError(f"Este mês ainda não foi gravado. Grave a Auditoria de {periodo} antes de incluir uma nota.")
         if any((str(g.get("empresa") or "").casefold(), _normalizar_numero_nota(g.get("numero") or "")) == chave for g in atuais):
             raise ValueError(f"A nota {numero} de {empresa} já está gravada em {periodo}.")
         nova = {"empresa": empresa, "tipo": tipo, "numero": numero, "valor_total": float(valor_total or 0.0),

@@ -195,6 +195,8 @@ class HistoricoAuditoriaLinha(BaseModel):
     periodo: str
     qtd_notas: int
     cgr_gravado: float
+    qtd_digitadas: int = 0       # notas incluídas à mão ("Incluir esta nota"): somem se o mês for regravado sem elas
+    cgr_digitadas: float = 0.0   # quanto elas somam no CGR
     data_atualizacao: str
     periodo_valido: bool = True  # False: período inválido gravado (ex.: "Teste2")
     pendencias: list[PendenciaNota] = []  # nota que estava só na planilha quando o mês foi gravado
