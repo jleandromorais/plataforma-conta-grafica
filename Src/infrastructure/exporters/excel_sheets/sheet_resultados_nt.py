@@ -117,8 +117,12 @@ def sheet_pr(wb, pr: dict | None) -> None:
     ]
     for i, (rot, un, v, fmt, estilo) in enumerate(itens, start=1):
         arpe.linha(ws, r + i, [rot, un, v], [None, None, fmt], estilo, alternada=i % 2 == 0)
+    r += len(itens) + 2
+    if pr.get("manual"):
+        arpe.nota(ws, r, f"PR informado à mão: {pr.get('motivo') or 'sem motivo'}", 3)
+        r += 1
     if pr.get("pendencias"):
-        arpe.nota(ws, r + len(itens) + 2, "Pendências: " + " ".join(pr["pendencias"]), 3)
+        arpe.nota(ws, r, "Pendências: " + " ".join(pr["pendencias"]), 3)
 
 
 def sheet_pv(wb, pv: dict | None, meses_pr: list[str]) -> None:
@@ -171,5 +175,7 @@ def sheet_conferencia(wb, meses: list[str], pr: dict | None, pv: dict | None) ->
         ws.cell(n, 2).value, ws.cell(n, 3).value = calc, inf
         ws.cell(n, 4).value = f"=B{n}-C{n}"
         ws.cell(n, 5).value = f'=IF(ABS(D{n})<={t},"Confere","Diverge")'
+        if i == 2 and pr.get("manual"):  # PR digitado à mão não sai da conta Saldo ÷ VP: não é divergência
+            ws.cell(n, 5).value = "PR manual"
     arpe.nota(ws, r + len(verificacoes) + 2,
               "Tolerância: R$ 0,01 nos valores em reais e R$ 0,0001/m³ nas tarifas (arredondamento de 4 casas).", 5)

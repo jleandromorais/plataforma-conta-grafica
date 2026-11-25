@@ -445,6 +445,10 @@ class ExcelConsolidado:
         servico_pr = ServicosPR()
         try:
             pr = servico_pr.apurar_trimestre(meses_pr)
+            # PR digitado à mão (origem "manual") vale no lugar do calculado: é o que está em vigor.
+            manual = servico_pr._repo.buscar_pr(f"{label_pr}/{meses_pr[-1].split('/')[1]}")
+            if manual and (manual.get("origem") or "") == "manual" and manual.get("pr") is not None:
+                pr = {**pr, "pr": float(manual["pr"]), "manual": True, "motivo": manual.get("motivo") or ""}
             pv = ServicosPV(servico_pr._repo).buscar_trimestre(label_pr, int(meses_pr[0].split("/")[1]))
         finally:
             servico_pr._repo.fechar()

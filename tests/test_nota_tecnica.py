@@ -160,3 +160,27 @@ def test_dados_do_ciclo_traz_mb_do_banco_temporario(tmp_path, monkeypatch):
     from Src.Services.tarifa import servicos_margem
     assert servicos_margem.buscar_margem(2026)["margem"] == 0.5410
     assert servicos_margem.buscar_margem(2027)["margem"] is None
+
+
+# ── B2 (25/11): PR digitado à mão vale na minuta ─────────────────────────────
+
+def test_dados_do_ciclo_usa_o_pr_manual_salvo(tmp_path, monkeypatch):
+    from Src.Database.database import DatabasePMPV
+    caminho = tmp_path / "t.db"
+    with DatabasePMPV(db_path=str(caminho)) as db:
+        db.salvar_pr_manual("Ago - Out/2026", -0.0321, "Valor oficial da planilha da NT")
+    monkeypatch.setenv("PLATAFORMA_DB", str(caminho))
+    d = nt.dados_do_ciclo(MA)  # Abr–Jun/2026 alimenta o PR Ago - Out/2026
+    assert d["pr"]["manual"] is True and d["pr"]["pr"] == pytest.approx(-0.0321)
+    assert d["pr"]["motivo"] == "Valor oficial da planilha da NT"
+    assert d["pv"]["pr"] == pytest.approx(-0.0321)
+    assert not any("difere do apurado" in a for a in d["pv"]["avisos"])
+
+
+def test_minuta_com_pr_manual_mostra_o_motivo_e_nao_acusa_diverge():
+    d = _dados()
+    d["pr"].update(pr=-0.0321, manual=True, motivo="Valor oficial da planilha da NT")
+    d["pv"].update(pr=-0.0321, pv=round(2.3597 - 0.0321, 4))
+    texto = _texto(nt.montar(d))
+    assert "PR informado à mão: Valor oficial da planilha da NT" in texto
+    assert "PR manual" in texto and "Diverge" not in texto

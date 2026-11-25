@@ -331,6 +331,8 @@ def _quadro_conferencia(doc, d: dict) -> None:
     _legenda(doc, f"Quadro 10 – Conferência dos números – {mes_ano(mp[0])}-{mes_ano(mp[-1])}")
     linhas = [[rot, _num(a, c), _num(b, c), "Confere" if abs(a - b) <= tol else "Diverge"]
               for rot, a, b, tol, c in testes]
+    if pr.get("manual"):  # PR digitado à mão não sai da conta Saldo ÷ VP: não é divergência
+        linhas[1][3] = "PR manual"
     _tabela(doc, ["VERIFICAÇÃO", "CALCULADO", "INFORMADO", "SITUAÇÃO"], linhas, larguras=[7.5, 3, 3, 2.5])
 
 
@@ -510,6 +512,8 @@ def montar(d: dict) -> bytes:
         [f"VP - Volume Prospectivo Contratado {faixa(mp)}", f"{_num(pr['vp'], 0)} m³"],
         [f"Parcela de Recuperação PR ({faixa(mp)}) – R$/m³", _num(pr_txt, 4)],
     ], destaque={2, 4}, larguras=[11, 5])
+    if pr.get("manual"):
+        _par(doc, f"PR informado à mão: {pr.get('motivo') or 'sem motivo'}.")
 
     # 4.4 PV
     _titulo(doc, "Cálculo do Preço de Venda", 1)
@@ -582,13 +586,17 @@ def dados_do_ciclo(meses_apurados: list[str]) -> dict:
     servico = ServicosPR()
     try:
         pr = servico.apurar_trimestre(mp)
+        # PR digitado à mão (origem "manual") vale no lugar do apurado: é o que está em vigor.
+        manual = servico._repo.buscar_pr(f"{label(mp)}/{mp[-1].split('/')[1]}")
+        if manual and (manual.get("origem") or "") == "manual" and manual.get("pr") is not None:
+            pr = {**pr, "pr": float(manual["pr"]), "manual": True, "motivo": manual.get("motivo") or ""}
         pv = ServicosPV(servico._repo).buscar_trimestre(label(mp), _idx(mp[0])[1])
         pv_ant = ServicosPV(servico._repo).buscar_trimestre(label(mp_ant), _idx(mp_ant[0])[1])
     finally:
         servico._repo.fechar()
     # A NT usa o PR apurado neste ciclo, não o que estiver salvo no módulo PR.
     avisos = [a for a in pv.get("avisos", []) if "PR de" not in a]
-    if abs(pv["pr"] - pr["pr"]) > 1e-9:
+    if abs(pv["pr"] - pr["pr"]) > 1e-9 and not pr.get("manual"):
         avisos.append(f"O PR salvo no módulo PR ({_num(pv['pr'], 4)}) difere do apurado ({_num(pr['pr'], 4)}); "
                       "a minuta usa o apurado — salve o PR na plataforma.")
     pv = {"pmpv": pv["pmpv"], "pr": pr["pr"], "pv": round(pv["pmpv"] + pr["pr"], 4), "avisos": avisos}

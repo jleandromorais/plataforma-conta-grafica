@@ -29,6 +29,7 @@ class CascataTrimestre(BaseModel):
     pv_novo: float | None = None
     desatualizado: bool = False        # algum valor novo difere do gravado (ou ainda não foi gravado)
     pendencias: list[str] = []         # o que falta; com pendência o /cascata/aplicar recusa (422)
+    avisos: list[str] = []             # informativo, não bloqueia (ex.: PR manual mantido)
 
 
 class Cascata(BaseModel):
@@ -39,6 +40,7 @@ class Cascata(BaseModel):
     desatualizado: bool = False        # algum trimestre está desatualizado
     trimestres: list[CascataTrimestre] = []
     pendencias: list[str] = []         # todas as pendências dos trimestres, em uma lista
+    avisos: list[str] = []             # todos os avisos dos trimestres (não bloqueiam)
 
 
 class CascataEsperado(BaseModel):

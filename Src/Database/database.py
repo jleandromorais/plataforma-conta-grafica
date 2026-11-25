@@ -1296,8 +1296,15 @@ class DatabasePMPV:
 
     def salvar_pr(self, periodo: str, scg: float, sr: float, vp: float, pr: float):
         periodo = self._normalizar_periodo(periodo)
-        self._registrar_alteracoes("pr_resultados", periodo, self._primeiro_por_periodo("pr_resultados", periodo),
-                                   {"scg": scg, "sr": sr, "vp": vp, "pr": pr})
+        antigo = self._primeiro_por_periodo("pr_resultados", periodo)
+        if antigo and (antigo.get("origem") or "") == "manual":
+            # O PR calculado substitui um PR digitado à mão: a trilha registra a troca mesmo com o valor igual.
+            ant = None if antigo.get("pr") is None else float(antigo["pr"])
+            self._inserir_na_trilha("pr_resultados", periodo, "pr", ant, float(pr), "substitui_manual",
+                                    f"PR calculado substituiu o PR informado à mão ({antigo.get('motivo') or 'sem motivo'})")
+            self._registrar_alteracoes("pr_resultados", periodo, antigo, {"scg": scg, "sr": sr, "vp": vp})
+        else:
+            self._registrar_alteracoes("pr_resultados", periodo, antigo, {"scg": scg, "sr": sr, "vp": vp, "pr": pr})
         self.cursor.execute("""
             INSERT OR REPLACE INTO pr_resultados (periodo, scg, sr, vp, pr, data_atualizacao)
             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)

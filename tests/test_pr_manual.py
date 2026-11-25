@@ -160,3 +160,43 @@ def test_voltar_ao_automatico_nao_apaga_pr_apurado_pelo_sistema(banco, client):
     r = client.delete("/api/pr/manual", params={"periodo": CHAVE, "aplicar": True, "motivo": "tentando apagar"})
     assert r.status_code == 404 and "digitado" in r.text
     assert _linha_pr()["pr"] == 0.5
+
+
+# ── B1 (25/11): a cascata do SR nunca regrava o PR manual ────────────────────
+
+def test_cascata_gravando_mantem_o_pr_manual(banco):
+    from Src.Services.tarifa import servicos_pr_automatico as auto
+    from Src.infrastructure.repositories.sqlite_repositories import SqlitePRRepository
+    with DatabasePMPV() as db:
+        db.salvar_pr_manual(CHAVE, -0.0321, MOTIVO)
+    repo = SqlitePRRepository()
+    try:
+        # Out/2025 (civil Out–Dez/2025) alimenta o PR Fev - Abr/2026.
+        r = auto.atualizar_do_mes("Out/2025", repo, gravar=True, com_pv=False)
+    finally:
+        repo.fechar()
+    assert r["atualizado"] is True and r["pr_manual"] is True
+    assert r["pr"] == pytest.approx(-0.0321) and r["pendencias"] == []
+    assert any("informado à mão" in a and MOTIVO in a and "Voltar ao automático" in a for a in r["avisos"])
+    linha = _linha_pr()
+    assert linha["pr"] == pytest.approx(-0.0321) and linha["origem"] == "manual" and linha["motivo"] == MOTIVO
+
+
+def test_previa_da_cascata_avisa_que_o_pr_manual_foi_mantido(banco):
+    from Src.Services.tarifa.servicos_cascata import ServicosCascata
+    with DatabasePMPV() as db:
+        db.salvar_pr_manual(CHAVE, -0.0321, MOTIVO)
+    with ServicosCascata() as cascata:
+        previa = cascata.previa(["Out/2025"], a_partir_de="pr", ate="pr")
+    item = previa["trimestres"][0]
+    assert item["pr_novo"] == pytest.approx(-0.0321) and not item["desatualizado"]
+    assert item["avisos"] and previa["avisos"] == item["avisos"]
+    assert _linha_pr()["origem"] == "manual"
+
+
+def test_pr_calculado_por_cima_do_manual_fica_na_trilha(banco):
+    with DatabasePMPV() as db:
+        db.salvar_pr_manual(CHAVE, -0.0321, MOTIVO)
+        db.salvar_pr(CHAVE, 1.0, 2.0, 3.0, -0.0321)  # mesmo valor: a troca de origem ainda é registrada
+        trilha = [t for t in db.listar_alteracoes(CHAVE) if t["campo"] == "pr"]
+    assert trilha[0]["origem"] == "substitui_manual" and MOTIVO in trilha[0]["motivo"]

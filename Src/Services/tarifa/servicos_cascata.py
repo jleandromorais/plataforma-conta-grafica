@@ -70,7 +70,8 @@ def _etapas(a_partir_de: str, ate: str | None) -> tuple[str, ...]:
 def _montar(periodos: list[str], a_partir_de: str, itens: list[dict], ate: str | None = None) -> dict:
     return {"periodos": [normalizar_periodo(p) or p for p in periodos], "a_partir_de": a_partir_de, "ate": ate,
             "desatualizado": any(i["desatualizado"] for i in itens), "trimestres": itens,
-            "pendencias": [p for i in itens for p in i["pendencias"]]}
+            "pendencias": [p for i in itens for p in i["pendencias"]],
+            "avisos": [a for i in itens for a in i.get("avisos", [])]}
 
 
 def _seguro(chamada, nome: str, vazio: dict) -> dict:
@@ -155,6 +156,7 @@ class ServicosCascata:
             "meses_pr": meses_pr, "chave_pr": chave_pr, "pr_antes": pr["pr_antes"], "pr_novo": pr["pr"],
             "chave_pv": chave_pv, "pv_antes": pv["pv_antes"], "pv_novo": pv["pv"],
             "pendencias": pendencias, "pendencias_sr": list(sr["pendencias"]),  # `pendencias_sr` só para o campo legado
+            "avisos": list(pr.get("avisos", [])),  # ex.: PR manual mantido (não bloqueia a aprovação)
         }
         item["desatualizado"] = _atualizacao_pendente(item)
         return item
