@@ -641,7 +641,7 @@ def prova_real(periodo: str) -> dict:
         "notas_digitadas": [
             {"id": g.get("id"), "empresa": g.get("empresa") or "", "tipo": g.get("tipo") or "",
              "numero": g.get("numero") or "", "cgr_liquido": float(g.get("cgr_liquido") or 0.0),
-             "motivo": g.get("motivo") or ""}
+             "motivo": g.get("motivo") or "", "data_registro": str(g.get("data_registro") or "")}
             for g in itens if g.get("origem") == ORIGEM_DIGITADA
         ],
         "data_atualizacao": (cons.get("data_atualizacao") or "")[:16],
