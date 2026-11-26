@@ -25,6 +25,22 @@ def _sem_internet_na_selic(monkeypatch, request):
 
 
 @pytest.fixture(autouse=True)
+def _dominio_dos_testes_liberado(monkeypatch):
+    """Os testes de login usam e-mails fictícios @teste.local; em produção só entra @arpe.pe.gov.br."""
+    monkeypatch.setenv("DOMINIOS_PERMITIDOS", "arpe.pe.gov.br,teste.local")
+
+
+@pytest.fixture(autouse=True)
+def _limite_de_tentativas_zerado():
+    """O limite de login/cadastro fica em memória: cada teste começa do zero."""
+    from Src.api import limite_tentativas
+
+    limite_tentativas.zerar()
+    yield
+    limite_tentativas.zerar()
+
+
+@pytest.fixture(autouse=True)
 def _usuario_logado():
     from Src.api.auth import usuario_atual
     from Src.api.main import app

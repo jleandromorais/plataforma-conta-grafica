@@ -54,7 +54,7 @@ $env:PLATAFORMA_DB = "C:\caminho\para\pmpv_data.db"   # banco SQLite a usar
 python -m uvicorn Src.api.main:app --port 8080
 ```
 
-- Documentação interativa: http://localhost:8080/docs
+- Documentação interativa: http://localhost:8080/docs (só com `API_DOCS=1`; em produção fica desligada)
 - Teste de vida: http://localhost:8080/api/health (responde `{"status":"ok"}`)
 - OCR de PDFs escaneados exige o **Tesseract** com o idioma português instalado (na imagem Docker já vem). Sem ele esses PDFs voltam sem valores.
 
@@ -77,7 +77,7 @@ São **1040 testes coletados** em 23/11/2026 (`pytest.ini` ignora `tests/test_dq
 O deploy é um **push na `main`**: o Railway constrói o `Dockerfile` e roda `python -m Src.api.serve` (porta da variável `PORT`, padrão 8080).
 
 - O banco fica no **volume persistente** montado em `/data` (`/data/pmpv_data.db`). Um deploy troca o programa, **não** o banco. Na primeira subida, se o arquivo não existir, ele é criado a partir do `seed/`.
-- Variáveis: `JWT_SECRET` e `CORS_ORIGINS` (URL do site na Vercel) são obrigatórias; `PERMITIR_CADASTRO=0` fecha o auto-cadastro; `JWT_EXPIRA_HORAS`, `PLATAFORMA_DB` e `PERFIS_ATIVOS` são opcionais.
+- Variáveis: `JWT_SECRET` e `CORS_ORIGINS` (URL do site na Vercel) são obrigatórias; o auto-cadastro fica fechado por padrão (só abre com `PERMITIR_CADASTRO=1` ou enquanto não há nenhum usuário); `API_DOCS=1` liga o `/docs`; `JWT_EXPIRA_HORAS`, `PLATAFORMA_DB` e `PERFIS_ATIVOS` são opcionais.
 - Depois de subir, confira `https://SEU-BACK/api/health`.
 - Antes de juntar na `main`, faça backup do volume (ver [docs/BACKUP.md](docs/BACKUP.md)).
 - Quando back e front mudam juntos, publique o **back-end primeiro**.

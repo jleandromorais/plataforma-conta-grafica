@@ -20,7 +20,7 @@ from starlette.background import BackgroundTask
 from Src.api import erros_ciclo
 from Src.api.schemas.comum import ProblemaArquivo
 from Src.api.schemas.duplicatas import RemoverNotaRequest, RemoverNotaResponse
-from Src.api.uploads import MAX_ARQUIVOS, descer_pasta_unica, gravar_arquivo, gravar_envio
+from Src.api.uploads import MAX_ARQUIVOS, descer_pasta_unica, gravar_arquivo, gravar_envio, pasta_de_download
 from Src.api.schemas.auditoria import (
     ComparacaoAuditoria,
     ConferirPlanilhaResponse,
@@ -256,15 +256,15 @@ async def relatorio(request: Request) -> FileResponse:
     if not itens:
         raise ValueError("Não há notas na lista para gerar o relatório. Audite a pasta do mês primeiro.")
     periodo = str(form.get("periodo") or "")
-    tmp = Path(tempfile.mkdtemp(prefix="auditoria_rel_"))
-    planilha = gravar_arquivo(form, "planilha", tmp, "planilha")
-    comp, _ = await run_in_threadpool(_comparar, itens, planilha, periodo)
-    nome = f"Auditoria_{(normalizar_periodo(periodo) or 'sem-periodo').replace('/', '-')}.xlsx"
-    destino = tmp / nome
-    await run_in_threadpool(
-        ExcelAuditoria.gerar_relatorio_auditoria, itens, str(destino),
-        lote.calcular_totais(itens)["cgr_liquido"], comp,
-    )
+    with pasta_de_download("auditoria_rel_") as tmp:
+        planilha = gravar_arquivo(form, "planilha", tmp, "planilha")
+        comp, _ = await run_in_threadpool(_comparar, itens, planilha, periodo)
+        nome = f"Auditoria_{(normalizar_periodo(periodo) or 'sem-periodo').replace('/', '-')}.xlsx"
+        destino = tmp / nome
+        await run_in_threadpool(
+            ExcelAuditoria.gerar_relatorio_auditoria, itens, str(destino),
+            lote.calcular_totais(itens)["cgr_liquido"], comp,
+        )
     return FileResponse(
         destino, filename=nome,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

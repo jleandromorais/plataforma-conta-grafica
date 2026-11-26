@@ -9,7 +9,10 @@ escaneados. O banco SQLite fica num **disco persistente** montado em `/data`.
 |---|---|---|
 | `JWT_SECRET` | texto longo e aleatório (ex.: `openssl rand -hex 32`) | sim |
 | `CORS_ORIGINS` | URL do front, ex.: `https://seu-front.vercel.app` (várias, separadas por vírgula) | sim |
-| `PERMITIR_CADASTRO` | `0` fecha o auto-cadastro (crie as contas antes) | recomendada |
+| `PERMITIR_CADASTRO` | sem ela o cadastro fica fechado (só o 1º usuário se cadastra); `1` abre, `0` fecha de vez | recomendada `0` |
+| `DOMINIOS_PERMITIDOS` | domínios com acesso; sem ela vale `arpe.pe.gov.br` | não |
+| `EMAILS_PERMITIDOS` | e-mails avulsos com acesso; sem ela vale `teste@gmail.com` | não |
+| `API_DOCS` | `1` liga `/docs` e `/openapi.json` (deixe sem em produção) | não |
 | `JWT_EXPIRA_HORAS` | validade do login (padrão 12) | não |
 | `PLATAFORMA_DB` | já vem `/data/pmpv_data.db` na imagem | não |
 | `PORT` | a plataforma costuma definir sozinha | não |

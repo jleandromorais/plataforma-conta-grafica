@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
+from Src.api.uploads import pasta_de_download
 from Src.common.excel_final_destino import obter_periodos_trimestre
 from Src.common.periodos import is_periodo_valido, normalizar_periodo
 from Src.infrastructure.exporters.excel_consolidado import ExcelConsolidado
@@ -55,12 +56,12 @@ def cobertura() -> CoberturaExcelFinal:
 @router.post("/gerar-geral")
 async def gerar_geral() -> FileResponse:
     """Excel Final com TODOS os períodos e anos gravados (sem filtro de mês)."""
-    tmp = Path(tempfile.mkdtemp(prefix="excel_final_"))
     nome = "Excel_Final_ContaGrafica_Geral.xlsx"
-    destino = tmp / nome
-    await run_in_threadpool(
-        lambda: ExcelConsolidado.exportar(periodo=None, nome_arquivo=str(destino), periodos_trimestre=None, abrir=False)
-    )
+    with pasta_de_download("excel_final_") as tmp:
+        destino = tmp / nome
+        await run_in_threadpool(
+            lambda: ExcelConsolidado.exportar(periodo=None, nome_arquivo=str(destino), periodos_trimestre=None, abrir=False)
+        )
     return FileResponse(
         destino, filename=nome,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -83,14 +84,14 @@ async def gerar(periodo: str) -> FileResponse:
     if not is_periodo_valido(periodo):
         raise ValueError(f'O período “{periodo}” não é válido. Escreva o mês com 3 letras e o ano com 4 dígitos, por exemplo Jan/2026.')
     norm = normalizar_periodo(periodo)
-    tmp = Path(tempfile.mkdtemp(prefix="excel_final_"))
     nome = f"Excel_Final_ContaGrafica_{norm.replace('/', '-')}.xlsx"
-    destino = tmp / nome
-    await run_in_threadpool(
-        lambda: ExcelConsolidado.exportar(
-            periodo=norm, nome_arquivo=str(destino), periodos_trimestre=obter_periodos_trimestre(norm), abrir=False,
+    with pasta_de_download("excel_final_") as tmp:
+        destino = tmp / nome
+        await run_in_threadpool(
+            lambda: ExcelConsolidado.exportar(
+                periodo=norm, nome_arquivo=str(destino), periodos_trimestre=obter_periodos_trimestre(norm), abrir=False,
+            )
         )
-    )
     return FileResponse(
         destino, filename=nome,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
