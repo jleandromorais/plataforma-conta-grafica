@@ -1088,6 +1088,17 @@ class DatabasePMPV:
             self._inserir_na_trilha("consolidacao", periodo, "nota_faltante", None, cgr, "nota_faltante", frase)
         self.conn.commit()
 
+    def remover_pendencias_auditoria(self, periodo: str, ids: List[int]) -> None:
+        """Apaga só as pendências indicadas (pelo id) do mês; as demais ficam. Faz o commit."""
+        variantes = self._variantes_periodo(self._normalizar_periodo(periodo))
+        if not ids or not variantes:
+            return
+        marcas_p = ", ".join("?" for _ in variantes)
+        marcas_i = ", ".join("?" for _ in ids)
+        self.cursor.execute(
+            f"DELETE FROM auditoria_pendencias WHERE periodo IN ({marcas_p}) AND id IN ({marcas_i})", (*variantes, *ids))
+        self.conn.commit()
+
     def listar_pendencias_auditoria(self, periodo: str | None = None) -> List[Dict]:
         """Pendências de nota faltante gravadas (todas, ou só as do mês)."""
         if periodo:

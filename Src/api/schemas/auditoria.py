@@ -130,12 +130,17 @@ class SalvarAuditoriaRequest(BaseModel):
     faltantes: list[NotaFaltante] = []
     decisao_faltantes: Literal["incluir", "seguir_sem"] | None = None
     motivo_faltantes: str | None = None   # obrigatório ao incluir (mesma regra do /incluir-nota)
+    # Processar a pasta (Painel): mantém as notas digitadas já gravadas no mês e as decisões delas.
+    # A digitada cuja nota real veio agora na pasta (mesma empresa + tipo + número) é trocada pela real.
+    manter_digitadas: bool = False
 
 
 class SalvarAuditoriaResponse(BaseModel):
     cgr_liquido: float
     rpv: float
     qtd_itens: int
+    qtd_digitadas_mantidas: int = 0       # notas digitadas que continuaram no mês (manter_digitadas)
+    digitadas_trocadas: list[str] = []    # digitadas trocadas pela nota real que veio na pasta
     cascata: Cascata | None = None  # prévia do SR, PR e PV (nada foi regravado); aprovar em /cascata/aplicar
 
 
@@ -220,6 +225,15 @@ class DiferencaEmpresa(BaseModel):
     diferenca: float
 
 
+class DigitadaDoMes(BaseModel):
+    empresa: str
+    tipo: str
+    numero: str
+    cgr_liquido: float
+    motivo: str = ""
+    chegou_na_pasta: bool = False   # a nota real veio agora na pasta: ao gravar, substitui a digitada
+
+
 class DiferencasAuditoriaResponse(BaseModel):
     tem_notas_gravadas: bool
     cgr_gravado_notas: float
@@ -229,4 +243,8 @@ class DiferencasAuditoriaResponse(BaseModel):
     notas: list[DiferencaNota]
     qtd_notas_diferentes: int
     resumo: list[str]
+    # Notas incluídas à mão: fora da comparação (o Processar as mantém ao gravar).
+    qtd_digitadas: int = 0
+    cgr_digitadas: float = 0.0
+    digitadas: list[DigitadaDoMes] = []
     erros: list[str] = []   # frases de erro para o site (processado x gravado além da tolerância)

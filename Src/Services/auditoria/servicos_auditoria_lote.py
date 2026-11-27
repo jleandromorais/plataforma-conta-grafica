@@ -24,7 +24,7 @@ from Src.common.periodos import ano_do_caminho
 from Src.common.duplicatas import possiveis_duplicatas_por_valor
 from Src.Services.comparacao.comparador_conta_grafica import _normalizar_numero_nota
 from Src.Services.auditoria.servicos_auditoria import RegrasAuditoria, XMLItem, empresa_integra_cgr
-from Src.Services.auditoria.supridores import empresa_so_subtrai
+from Src.Services.auditoria.supridores import empresa_so_subtrai, supridor_canonico
 
 logger = logging.getLogger(__name__)
 
@@ -407,15 +407,42 @@ def conferir_planilha(caminho: str, meses: list[str]) -> dict:
 MOTIVO_NOTA_TARDIA = "Nota que só chega depois do período: conferir e regularizar quando chegar"
 
 
+def chave_nota(empresa: object, tipo: object, numero: object) -> tuple[str, str, str]:
+    """Identidade de uma nota (empresa + tipo + número), igual para a lida da pasta e a gravada:
+    supridor canônico ("TAG" = "Transportadora Associada de Gás"), tipo e número só com dígitos, sem zeros à esquerda."""
+    return (supridor_canonico(empresa), str(tipo or "").strip(), _normalizar_numero_nota(numero).lstrip("0"))
+
+
+def _chave_pendencia(empresa: object, numero: object) -> tuple[str, str]:
+    """`auditoria_pendencias` não guarda o tipo: casa por empresa + número."""
+    return (supridor_canonico(empresa), _normalizar_numero_nota(numero).lstrip("0"))
+
+
+def separar_digitadas(gravados: list[dict], itens: list[XMLItem]) -> tuple[list[dict], list[dict]]:
+    """Notas digitadas gravadas do mês → (continuam: não vieram na pasta; chegaram: a pasta agora traz
+    a nota com a mesma chave empresa + tipo + número, e a nota real substitui a digitada)."""
+    lidas = {chave_nota(i.empresa, i.tipo, i.numero) for i in itens}
+    digitadas = [g for g in gravados if g.get("origem") == ORIGEM_DIGITADA]
+    chegaram = [g for g in digitadas if chave_nota(g.get("empresa"), g.get("tipo"), g.get("numero")) in lidas
+                and chave_nota(g.get("empresa"), g.get("tipo"), g.get("numero"))[2]]
+    continuam = [g for g in digitadas if g not in chegaram]
+    return continuam, chegaram
+
+
 def salvar(periodo: str, itens: list[XMLItem], faltantes: list[dict] | None = None,
-           decisao: str | None = None, motivo: str | None = None) -> dict:
+           decisao: str | None = None, motivo: str | None = None, manter_digitadas: bool = False) -> dict:
     """Grava o CGR líquido do período (consolidação → recalcula RPV) e
     substitui os itens auditados do período.
 
     `faltantes`: notas que a comparação achou só na planilha. Com elas, `decisao` é obrigatória:
     "incluir" (entram no CGR como notas digitadas, com aviso de que chegam depois do período) ou
     "seguir_sem" (grava sem elas). A decisão fica em `auditoria_pendencias` e na trilha.
-    Gravar sem `faltantes` limpa as pendências antigas do mês (as notas dele foram trocadas)."""
+    Gravar sem `faltantes` limpa as pendências antigas do mês (as notas dele foram trocadas).
+
+    `manter_digitadas` (Processar a pasta, sem planilha): as notas digitadas já gravadas no mês
+    continuam, com o CGR e o motivo de antes, e as decisões gravadas (incluída / sem a nota) ficam.
+    Exceções: a digitada cuja nota real veio agora na pasta (mesma empresa + tipo + número) é trocada
+    pela real, e a pendência dela sai; a que está em `faltantes` segue a decisão desta gravação."""
     from Src.Database.database import DatabasePMPV
     from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
 
@@ -455,17 +482,40 @@ def salvar(periodo: str, itens: list[XMLItem], faltantes: list[dict] | None = No
                               "volume_total": float(f.get("volume_total") or 0.0), "cgr_liquido": float(f["cgr_liquido"]),
                               "origem": ORIGEM_DIGITADA, "motivo": motivo_nota})
         cgr += sum(d["cgr_liquido"] for d in digitadas)
+    mantidas: list[dict] = []
+    chegaram: list[dict] = []
+    if manter_digitadas:
+        with DatabasePMPV() as db:
+            gravados = db.listar_auditoria_itens(periodo) or []
+        continuam, chegaram = separar_digitadas(gravados, itens)
+        decididas_agora = {_chave_pendencia(f["empresa"], f["numero"]) for f in faltantes}
+        mantidas = [
+            {"empresa": g.get("empresa") or "", "tipo": g.get("tipo") or "", "numero": g.get("numero") or "",
+             "valor_total": float(g.get("valor_total") or 0.0), "volume_total": float(g.get("volume_total") or 0.0),
+             "cgr_liquido": float(g.get("cgr_liquido") or 0.0), "origem": ORIGEM_DIGITADA, "motivo": g.get("motivo") or ""}
+            for g in continuam if _chave_pendencia(g.get("empresa"), g.get("numero")) not in decididas_agora
+        ]
+        cgr += sum(m["cgr_liquido"] for m in mantidas if _integra_cgr_gravado(m))
     with ServicosConsolidacao() as consolidacao:
         rpv = consolidacao.salvar_cgr(periodo, cgr)["rpv"]
     with DatabasePMPV() as db:
         db.salvar_auditoria_itens(periodo, itens_para_banco(itens))
-        for d in digitadas:
+        for d in digitadas + mantidas:
             db.incluir_auditoria_item(periodo, d)
-        db.substituir_pendencias_auditoria(
-            periodo, "incluida" if incluir else "sem_a_nota" if faltantes else None,
-            [{"empresa": str(f["empresa"]).strip(), "numero": str(f["numero"]).strip(), "cgr_liquido": f.get("cgr_liquido")} for f in faltantes],
-            motivo if incluir else "Gravado sem a nota: ela está só na planilha")
-    return {"cgr_liquido": cgr, "rpv": rpv, "qtd_itens": len(itens) + len(digitadas)}
+        if manter_digitadas and not faltantes:
+            # As decisões já tomadas valem; só sai a pendência da nota que agora veio na pasta.
+            lidas = {_chave_pendencia(i.empresa, i.numero) for i in itens}
+            db.remover_pendencias_auditoria(periodo, [
+                p["id"] for p in db.listar_pendencias_auditoria(periodo)
+                if _chave_pendencia(p.get("empresa"), p.get("numero"))[1] and _chave_pendencia(p.get("empresa"), p.get("numero")) in lidas])
+        else:
+            db.substituir_pendencias_auditoria(
+                periodo, "incluida" if incluir else "sem_a_nota" if faltantes else None,
+                [{"empresa": str(f["empresa"]).strip(), "numero": str(f["numero"]).strip(), "cgr_liquido": f.get("cgr_liquido")} for f in faltantes],
+                motivo if incluir else "Gravado sem a nota: ela está só na planilha")
+    return {"cgr_liquido": cgr, "rpv": rpv, "qtd_itens": len(itens) + len(digitadas) + len(mantidas),
+            "qtd_digitadas_mantidas": len(mantidas),
+            "digitadas_trocadas": [f"{g.get('empresa')} · {g.get('tipo')} {g.get('numero')}" for g in chegaram]}
 
 
 def _pendencia_para_api(p: dict) -> dict:
