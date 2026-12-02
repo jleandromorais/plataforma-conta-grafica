@@ -12,13 +12,14 @@ from typing import Any
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-AZUL = "1F4E78"      # título e cabeçalhos
-AZUL_CLARO = "DDEBF7"  # linha de resultado (ex.: SCG, SR com SELIC)
-CINZA = "F2F2F2"     # linha alternada
-AMARELO = "FFF2CC"   # totais
-BORDA = "BFBFBF"
-TEXTO = "1F1F1F"
-TEXTO_SUAVE = "595959"
+AZUL = "102759"         # marinho oficial ARPE (título e cabeçalhos)
+AZUL_ACENTO = "0485F7"  # azul principal Equilibrium ARPE (guias de resultado)
+AZUL_CLARO = "EBF3FC"   # linha de resultado (ex.: SCG, SR com SELIC)
+CINZA = "F7F9FC"        # linha alternada suave
+AMARELO = "FFF8E1"      # totais
+BORDA = "D0D7DE"
+TEXTO = "1E293B"
+TEXTO_SUAVE = "596577"
 
 BRL = 'R$ #,##0.00;[Red]-R$ #,##0.00'
 TARIFA = '0.0000;[Red]-0.0000'
@@ -41,22 +42,28 @@ def _font(bold=False, cor=TEXTO, tam=10, italico=False) -> Font:
 
 
 def configurar_impressao(ws) -> None:
-    """Impressão padrão ARPE: A4 paisagem, 1 página de largura, margens estreitas,
-    centralizada, com o nome da aba e a página no rodapé."""
+    """Configura A4 paisagem, ajuste em 1 página de largura, margens limpas e rodapé."""
     ws.page_setup.orientation = "landscape"
-    ws.page_setup.paperSize = 9  # A4
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
-    ws.page_margins.left = ws.page_margins.right = 0.5
-    ws.page_margins.top = ws.page_margins.bottom = 0.6
+    ws.page_margins.left = 0.45
+    ws.page_margins.right = 0.45
+    ws.page_margins.top = 0.55
+    ws.page_margins.bottom = 0.55
+    ws.page_margins.header = 0.25
+    ws.page_margins.footer = 0.25
     ws.print_options.horizontalCentered = True
-    ws.oddFooter.left.text = "&A"
+    ws.oddFooter.left.text = "Equilibrium ARPE · &A"
+    ws.oddFooter.left.size = 8
     ws.oddFooter.right.text = "Página &P de &N"
+    ws.oddFooter.right.size = 8
 
 
 def preparar(ws, ncols: int, larguras: list[float]) -> None:
     ws.sheet_view.showGridLines = False
+    ws.sheet_properties.tabColor = AZUL_ACENTO
     for i, w in enumerate(larguras, start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
     configurar_impressao(ws)
@@ -69,12 +76,12 @@ def titulo(ws, texto: str, subtitulo: str, ncols: int) -> int:
     c = ws.cell(1, 1, texto)
     c.fill, c.font = _fill(AZUL), _font(True, "FFFFFF", 13)
     c.alignment = Alignment(horizontal="left", vertical="center", indent=1)
-    ws.row_dimensions[1].height = 26
+    ws.row_dimensions[1].height = 30
     ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=ncols)
     s = ws.cell(2, 1, subtitulo)
     s.font = _font(cor=TEXTO_SUAVE, italico=True)
     s.alignment = Alignment(horizontal="left", vertical="center", indent=1, wrap_text=True)
-    ws.row_dimensions[2].height = 30
+    ws.row_dimensions[2].height = 32
     return 4
 
 
@@ -83,9 +90,11 @@ def cabecalho(ws, linha: int, rotulos: list[str]) -> None:
         c = ws.cell(linha, i, r)
         c.fill, c.font, c.border = _fill(AZUL), _font(True, "FFFFFF"), _BORDA
         c.alignment = Alignment(horizontal="left" if i == 1 else "center", vertical="center", wrap_text=True)
-    ws.row_dimensions[linha].height = 20
+    ws.row_dimensions[linha].height = 24
     if not getattr(ws, "_cabecalho_visto", False):  # só o 1º cabeçalho da aba
         ws._cabecalho_visto = True
+        if not ws.print_title_rows and linha <= 8:
+            ws.print_title_rows = f"1:{linha}"  # repete o cabeçalho em cada página impressa
         ws.freeze_panes = f"A{linha + 1}"
 
 
@@ -101,7 +110,7 @@ def linha(ws, n: int, valores: list[Any], formatos: list[str | None], estilo: st
             c.alignment = Alignment(horizontal="right", vertical="center")
         else:
             c.alignment = Alignment(horizontal="left" if i == 1 else "center", vertical="center", indent=1 if i == 1 else 0)
-    ws.row_dimensions[n].height = 18
+    ws.row_dimensions[n].height = 22 if estilo != "normal" else 20
 
 
 def nota(ws, n: int, texto: str, ncols: int) -> None:
@@ -109,7 +118,7 @@ def nota(ws, n: int, texto: str, ncols: int) -> None:
     c = ws.cell(n, 1, texto)
     c.font = _font(cor=TEXTO_SUAVE, italico=True, tam=9)
     c.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True, indent=1)
-    ws.row_dimensions[n].height = 28
+    ws.row_dimensions[n].height = 30
 
 
 # ── Padronização das abas de detalhe ─────────────────────────────────────────
@@ -171,6 +180,11 @@ def aplicar_tema(ws) -> None:
         dim = ws.column_dimensions[get_column_letter(col)]
         if (dim.width or 8.43) < w:
             dim.width = min(w, 60)
+    for r in range(1, ws.max_row + 1):
+        if ws.row_dimensions[r].height is None:
+            ws.row_dimensions[r].height = 19
+    if not ws.sheet_properties.tabColor:
+        ws.sheet_properties.tabColor = AZUL
     configurar_impressao(ws)
 
 
