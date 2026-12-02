@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from Src.api.auth import jwt_secret_definido
 from Src.api.perfis import controle_de_acesso
 from Src.api.errors import instalar_captura_de_erro_inesperado, registrar_exception_handlers
-from Src.api.routers import auth as auth_router, auditoria, cgf, conciliacao, config, cascata, ciclo, dashboard, excel_final, nota_tecnica, periodos, pmpv, pr, pv, relatorio_trimestral, ret, rpv, scg, sr, tarifa, trilha, usuarios
+from Src.api.routers import auth as auth_router, auditoria, cgf, conciliacao, config, cascata, ciclo, dashboard, excel_final, nota_tecnica, periodos, pmpv, pr, projetos, pv, relatorio_trimestral, ret, rpv, scg, sr, tarifa, trilha, usuarios
 
 # /docs e /openapi.json mostram o mapa de todas as rotas: só ligados com API_DOCS=1 (no local, ver README).
 _docs = os.environ.get("API_DOCS", "0").strip() == "1"
@@ -77,6 +77,7 @@ app.include_router(periodos.router, prefix="/api", dependencies=_protegido)
 app.include_router(trilha.router, prefix="/api", dependencies=_protegido)
 app.include_router(tarifa.router, prefix="/api", dependencies=_protegido)
 app.include_router(usuarios.router, prefix="/api", dependencies=_protegido)
+app.include_router(projetos.router, prefix="/api", dependencies=_protegido)
 
 @app.get("/api/health")
 def health() -> dict:

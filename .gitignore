@@ -94,3 +94,6 @@ RET_dados.db
 _local/
 backups/
 build_log.txt
+
+# Arquivos dos painéis Power BI da tela Projetos (levam dados; o repositório é público)
+dados_projetos/
