@@ -3,6 +3,9 @@
 Valores fictícios; banco temporário (nunca o banco real); Banco Central simulado e "hoje" fixado.
 Reaproveita as fixtures e os ajudantes de test_ciclo_situacao.py.
 """
+# As fixtures `banco` e `client` são importadas de test_ciclo_situacao.py e pedidas como parâmetro
+# dos testes: é assim que o pytest as injeta, mas o ruff lê o parâmetro como "redefinição" (F811).
+# ruff: noqa: F811
 from __future__ import annotations
 
 from datetime import date
