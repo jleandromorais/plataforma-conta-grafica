@@ -544,14 +544,7 @@ def montar(d: dict) -> bytes:
     _rodape(sec, f"Relatório Trimestral da Conta Gráfica · {periodo_txt}")
 
     # ── Capa ──
-    t = doc.add_paragraph()
-    t.paragraph_format.space_after = Pt(2)
-    r = t.add_run("Relatório Trimestral da Conta Gráfica")
-    r.bold, r.font.size, r.font.color.rgb = True, Pt(22), _AZUL
-    _par(doc, f"Trimestre {mes_ano(meses[0]).capitalize()} a {mes_ano(meses[-1]).capitalize()}", tamanho=13,
-         cor=_CINZA_TEXTO)
-    _par(doc, f"Gerado pelo sistema em {datetime.now():%d/%m/%Y às %H:%M}, a partir das provas reais de cada mês. "
-              "Nada foi gravado ao gerar este relatório.", tamanho=9, cor=_CINZA_TEXTO)
+    _cabecalho_capa(doc, f"{mes_ano(meses[0]).capitalize()} a {mes_ano(meses[-1]).capitalize()}")
 
     # ── Veredito ──
     com_planilha = bool(d.get("com_planilha"))
