@@ -48,7 +48,8 @@ def test_grava_pr_e_pv_com_as_chaves_das_telas():
     assert (pmpv, pr_pv) == (2.4522, pr)
     assert pv == pytest.approx(2.4522 + pr)
     assert r == {"meses_pr": ["Nov/2026", "Dez/2026", "Jan/2027"], "atualizado": True,
-                 "pr_antes": 0.0, "pr": pr, "pv_antes": 2.4522, "pv": pytest.approx(2.4522 + pr), "pendencias": []}
+                 "pr_antes": 0.0, "pr": pr, "pv_antes": 2.4522, "pv": pytest.approx(2.4522 + pr), "pendencias": [],
+                 "pr_manual": False, "avisos": []}
 
 
 def test_com_pendencia_nao_grava_nada():

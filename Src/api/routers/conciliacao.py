@@ -24,7 +24,7 @@ from Src.api.schemas.conciliacao import (
 )
 from Src.api.schemas.duplicatas import RemoverNotaRequest, RemoverNotaResponse
 from Src.common.periodos import normalizar_periodo
-from Src.api.uploads import MAX_ARQUIVOS, gravar_envio
+from Src.api.uploads import MAX_ARQUIVOS, gravar_envio, pasta_de_download
 from Src.infrastructure.ocr.ocr_pdf import OCR_ENABLED
 from Src.Services.rp import servicos_concilia_lote as lote_concilia
 from Src.Services.tarifa import servicos_cascata
@@ -97,9 +97,9 @@ def relatorio(payload: SalvarConciliacaoRequest) -> FileResponse:
     itens = [_item_da_api(i) for i in payload.itens]
     if not itens:
         raise ValueError("Não há notas na lista para gerar o relatório. Processe as pastas de receitas e despesas primeiro.")
-    tmp = Path(tempfile.mkdtemp(prefix="concilia_rel_"))
     nome = f"Conciliacao_{payload.periodo.replace('/', '-') or 'sem-periodo'}.xlsx"
-    ExcelConcilia.gerar_relatorio(tmp / nome, itens, layout_bonito=True)
+    with pasta_de_download("concilia_rel_") as tmp:
+        ExcelConcilia.gerar_relatorio(tmp / nome, itens, layout_bonito=True)
     return FileResponse(
         tmp / nome, filename=nome,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

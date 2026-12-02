@@ -304,7 +304,8 @@ def test_perfil_inexistente_e_usuario_inexistente(client):
     assert client.put("/api/usuarios/9999/perfis", json={"perfis": ["consulta"]}, headers=cab).status_code == 404
 
 
-def test_cadastro_pela_api_nasce_consulta_depois_do_primeiro(client):
+def test_cadastro_pela_api_nasce_consulta_depois_do_primeiro(client, monkeypatch):
+    monkeypatch.setenv("PERMITIR_CADASTRO", "1")  # sem a variável, só o 1º usuário se cadastra (SPEC_SEGURANCA S1)
     corpo = {"senha": "senha-de-teste", "confirmar_senha": "senha-de-teste"}
     primeiro = client.post("/api/auth/cadastro", json={"nome": "Primeiro", "email": "a@teste.local", **corpo}).json()
     segundo = client.post("/api/auth/cadastro", json={"nome": "Segundo", "email": "b@teste.local", **corpo}).json()

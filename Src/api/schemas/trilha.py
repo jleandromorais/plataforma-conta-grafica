@@ -11,7 +11,7 @@ class TrilhaLinha(BaseModel):
     campo: str                      # ex.: "scg", "pr", "pv", "sr", "pmpv"
     valor_antigo: float | None = None   # None = ainda não havia valor
     valor_novo: float | None = None     # None = o valor foi apagado
-    origem: str                     # "salvar", "cascata" (aprovação) ou "apagar"
+    origem: str                     # "salvar", "cascata" (aprovação), "apagar", "manual" ou "substitui_manual"
     data_hora: str                  # "AAAA-MM-DD HH:MM:SS" (UTC, como as outras datas do banco)
     # Quem fez. Vazios nas linhas antigas e nas gravações que não vieram da API com login (app desktop).
     usuario_id: int | None = None

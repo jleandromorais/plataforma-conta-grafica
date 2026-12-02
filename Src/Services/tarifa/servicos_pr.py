@@ -122,7 +122,11 @@ class ServicosPR:
         pr_row = self._repo.buscar_pr(periodo)
         pr = (pr_row or {}).get("pr") or self.calcular_pr(scg, sr, vp)
 
-        return {"scg": scg, "sr": sr, "vp": vp, "pr": pr}
+        extra = {}
+        if pr_row and (pr_row.get("origem") or "") == "manual":
+            extra = {"origem": "manual", "motivo": pr_row.get("motivo") or "", "usuario_nome": pr_row.get("usuario_nome") or "",
+                     "data_atualizacao": str(pr_row.get("data_atualizacao") or "")[:16]}
+        return {"scg": scg, "sr": sr, "vp": vp, "pr": pr, **extra}
 
     def buscar_dados_trimestral(self, periodos: list[str]) -> dict:
         """
@@ -269,6 +273,38 @@ class ServicosPR:
         pr = arredondar_tarifa(self.calcular_pr(scg, sr, vp))  # ROUND(...;4), como a planilha
         self._repo.salvar_pr(periodo, scg, sr, vp, pr)
         return pr
+
+    # Acima disso o PR digitado é quase certamente erro de digitação (os PR reais ficam em centavos por m³).
+    LIMITE_PR_MANUAL = 5.0
+
+    def salvar_pr_manual(self, chave_pr: str, pr: float, motivo: str | None) -> float:
+        """Grava o PR que o analista DIGITOU para o trimestre da tarifa `chave_pr` ("Fev - Abr/2026"), em 4 casas.
+        Exige motivo (5 letras ou mais). Não refaz a apuração e não toca no cálculo automático; o que foi
+        gravado antes nesta chave é trocado (a trilha guarda antes e depois). Entrada inválida → ValueError (422)."""
+        meses_da_chave_pr(chave_pr)  # recusa chave que não é de trimestre da tarifa
+        texto = (motivo or "").strip()
+        if len(texto) < 5:
+            raise ValueError("Escreva o motivo de informar o PR à mão (ex.: valor oficial da planilha da Nota Técnica). "
+                             "Ele fica registrado, com o seu nome.")
+        valor = arredondar_tarifa(pr)
+        if valor == 0:
+            raise ValueError("O PR não pode ser zero. Para voltar ao cálculo automático, apague o PR digitado.")
+        if abs(valor) > self.LIMITE_PR_MANUAL:
+            raise ValueError(f"O PR de {valor:.4f} R$/m³ parece errado (o PR costuma ser de centavos por m³). Confira o valor digitado.")
+        self._repo.salvar_pr_manual(chave_pr, valor, texto)
+        return valor
+
+    def apagar_pr_manual(self, chave_pr: str, motivo: str | None, aplicar: bool = False) -> dict:
+        """Volta ao cálculo automático: apaga o PR DIGITADO de `chave_pr`. Só apaga PR de origem "manual" (um PR
+        apurado pelo sistema só sai pelo DELETE /pr, de quem administra). Sem `aplicar` só SIMULA. Com `aplicar`
+        exige motivo. Sem PR manual nesta chave → LookupError (404)."""
+        meses_da_chave_pr(chave_pr)
+        linha = self._repo.buscar_pr(chave_pr)
+        if not linha or (linha.get("origem") or "") != "manual":
+            raise LookupError(f"Não há PR digitado à mão para {chave_pr}: não há o que voltar ao automático.")
+        if aplicar and len((motivo or "").strip()) < 5:
+            raise ValueError("Escreva o motivo de voltar ao PR automático. Ele fica registrado, com o seu nome.")
+        return self.apagar_pr(chave_pr, aplicar=aplicar)
 
     def apagar_pr(self, chave_pr: str, aplicar: bool = False) -> dict:
         """Apaga o PR salvo de `chave_pr` ("Fev - Abr/2026"), para o analista refazê-lo depois.

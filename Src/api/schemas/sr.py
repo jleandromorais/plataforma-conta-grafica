@@ -44,7 +44,11 @@ class SRTrimestreLinhaCarregada(BaseModel):
     vp: float
     vf: float
     pr: float
-    pr_origem: Literal["salvo", "estimado", "ausente"] = "salvo"
+    pr_origem: Literal["salvo", "manual", "estimado", "ausente"] = "salvo"
+    pr_chave: str = ""      # trimestre da tarifa do PR ("Fev - Abr/2026"); vazio se não há PR salvo
+    pr_motivo: str = ""     # PR manual: por quê, quem e quando
+    pr_usuario: str = ""
+    pr_data: str = ""
 
     _pr_4_casas = field_validator("pr")(lambda v: arredondar_tarifa(v))
 
@@ -104,6 +108,8 @@ class SRTrimestreSalvarResponse(BaseModel):
 
 class SRPropostaRequest(BaseModel):
     labels_meses: list[str] = Field(min_length=3, max_length=3)  # os 3 meses do trimestre civil
+    # PR que o analista está digitando, por mês: só para a PRÉVIA (nada é gravado; o SR só grava depois do PR manual gravado).
+    pr_digitado: dict[str, float] | None = None
 
 
 class SRPropostaGravado(BaseModel):
@@ -125,8 +131,11 @@ class SRPropostaLinha(BaseModel):
     vp: float
     vf: float
     pr: float
-    pr_origem: Literal["salvo", "estimado", "ausente"]
+    pr_origem: Literal["salvo", "manual", "estimado", "digitado", "ausente"]
     pr_chave: str
+    pr_motivo: str = ""     # PR manual: por quê, quem e quando (vazio nos outros)
+    pr_usuario: str = ""
+    pr_data: str = ""
     selic_mensal: float
     sr_anterior: float
     diferenca: float

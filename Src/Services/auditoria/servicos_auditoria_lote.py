@@ -24,6 +24,7 @@ from Src.common.periodos import ano_do_caminho
 from Src.common.duplicatas import possiveis_duplicatas_por_valor
 from Src.Services.comparacao.comparador_conta_grafica import _normalizar_numero_nota
 from Src.Services.auditoria.servicos_auditoria import RegrasAuditoria, XMLItem, empresa_integra_cgr
+from Src.Services.auditoria.supridores import empresa_so_subtrai, supridor_canonico
 
 logger = logging.getLogger(__name__)
 
@@ -60,10 +61,26 @@ def periodo_do_caminho(caminho: str) -> str:
 # palavras do Front_end/src/utils/pastaCiclo.ts): encargos (RET/EAT), penalidades
 # (RP/TOP) e CGF. Não são empresas; se entrassem, viravam "notas" do CGR.
 _PASTA_OUTRA_ETAPA = re.compile(
-    r"^ret\b|\beat\b|encargos? de transporte|^rp\b|penalidade|\btop\b|receita|despesa|\bcgf\b|total mensal"
+    r"^termos?$|^ret\b|\beat\b|encargos? de transporte|^rp\b|penalidade|\btop\b|receita|despesa|\bcgf\b|total mensal"
 )
 # Pasta que só embrulha as empresas ("Nota Fiscal", "Notas Fiscais", "NFs", "NF-e").
 _PASTA_DE_NOTAS = re.compile(r"\bnotas? fisca|\bnfs?\b|\bnf-?e\b")
+
+
+def _pasta_ignorada(arquivo: Path, raiz: Path) -> bool:
+    """Arquivo dentro de subpasta "Termos" ou "ESTORNO..." (qualquer nível, abaixo da pasta da empresa).
+
+    Termos escaneados viravam nota "N/A" fantasma; o estorno entra só por lançamento manual
+    ("Incluir esta nota"), com o sinal certo, nunca lido do PDF."""
+    try:
+        partes = arquivo.relative_to(raiz).parts[:-1]
+    except ValueError:
+        return False
+    for parte in partes:
+        nome = _sem_acento(parte).lower().strip()
+        if re.fullmatch(r"termos?", nome) or nome.startswith("estorno"):
+            return True
+    return False
 
 
 def pasta_das_empresas(base: Path) -> tuple[Path, list[str], list[str]]:
@@ -102,10 +119,22 @@ def integra_cgr(item: XMLItem) -> bool:
     return item.tipo == "NF-e" or empresa_integra_cgr(item.empresa)
 
 
+def sinal_cgr(item: XMLItem) -> int:
+    """+1 soma no CGR, -1 abate. Fonte ÚNICA do sinal (totais, gravação, prova real, comparadores).
+
+    Abate: devolução (pelo caminho) e empresa que só subtrai (Balanceamento de Portfólio).
+    Devolução dentro do Balanceamento inverte as duas vezes (+1): estorna o abatimento."""
+    return (-1 if eh_devolucao(item) else 1) * (-1 if empresa_so_subtrai(item.empresa) else 1)
+
+
+def sem_numero(item: XMLItem) -> bool:
+    """Nota de número ilegível ("N/A" do OCR): não dá para conferir nem comparar."""
+    return not _normalizar_numero_nota(item.numero)
+
+
 def cgr_liquido_item(item: XMLItem) -> float:
-    """Compra s/tributos do documento, NEGATIVA quando é devolução."""
-    valor = RegrasAuditoria.calcular_s_tributos(item.valor_total, item.icms_taxa)
-    return -valor if eh_devolucao(item) else valor
+    """Compra s/tributos do documento, NEGATIVA quando abate (devolução ou Balanceamento)."""
+    return sinal_cgr(item) * RegrasAuditoria.calcular_s_tributos(item.valor_total, item.icms_taxa)
 
 
 # ── Leitura dos arquivos ─────────────────────────────────────────────────────
@@ -164,16 +193,24 @@ def auditar_empresa(
     """
     xmls = list({p.resolve() for p in pasta_empresa.rglob("*") if p.suffix.lower() == ".xml"})
     pdfs = list({p.resolve() for p in pasta_empresa.rglob("*") if p.suffix.lower() == ".pdf"})
+    raiz = pasta_empresa.resolve()
+    ignorados = [p for p in xmls + pdfs if _pasta_ignorada(p, raiz)]
+    xmls = [p for p in xmls if p not in ignorados]
+    pdfs = [p for p in pdfs if p not in ignorados]
     itens: list[XMLItem] = []
     notas_xml: set[str] = set()
     valores_xml: set[float] = set()
     n_xml = n_pdf = 0
-    raiz = pasta_empresa.resolve()
 
     def anotar(arquivo: Path, gravidade: str, codigo: str, mensagem: str, tecnico: str = "") -> None:
         if problemas is not None:
             nome = arquivo.relative_to(raiz).as_posix() if arquivo.is_relative_to(raiz) else arquivo.name
             problemas.append(problema(nome, empresa, gravidade, codigo, mensagem, tecnico or None))
+
+    if ignorados and problemas is not None:
+        problemas.append(problema("", empresa, "info", "pasta_ignorada",
+                                  f"{len(ignorados)} arquivo(s) em pasta \"Termos\" ou \"Estorno\" não foram lidos. "
+                                  "Estorno entra só por lançamento manual (Incluir esta nota)."))
 
     if not xmls and not pdfs and problemas is not None:
         problemas.append(problema("", empresa, "aviso", "empresa_sem_notas",
@@ -253,7 +290,7 @@ def deduplicar(itens: list[XMLItem]) -> list[XMLItem]:
 def calcular_totais(itens: list[XMLItem]) -> dict:
     nfes = [i for i in itens if i.tipo == "NF-e"]
     ctes = [i for i in itens if i.tipo == "CT-e"]
-    do_cgr = [i for i in itens if integra_cgr(i)]
+    do_cgr = [i for i in itens if integra_cgr(i) and not sem_numero(i)]
 
     por_empresa: dict[str, list[XMLItem]] = defaultdict(list)
     for i in itens:
@@ -263,6 +300,8 @@ def calcular_totais(itens: list[XMLItem]) -> dict:
         "qtd_nfe": len(nfes),
         "qtd_cte": len(ctes),
         "qtd_devolucoes": sum(1 for i in itens if eh_devolucao(i)),
+        # Número ilegível (OCR "N/A"): fora do CGR até o analista decidir; `salvar` recusa gravar com ele.
+        "qtd_sem_numero": sum(1 for i in itens if integra_cgr(i) and sem_numero(i)),
         "valor_total_nfe": sum(i.valor_total for i in nfes),
         "valor_total_cte": sum(i.valor_total for i in ctes),
         "valor_total_geral": sum(i.valor_total for i in itens),
@@ -276,7 +315,7 @@ def calcular_totais(itens: list[XMLItem]) -> dict:
                 "qtd_cte": sum(1 for i in lista if i.tipo == "CT-e"),
                 "valor_total": sum(i.valor_total for i in lista),
                 # Só o que entra no CGR — a soma das empresas bate com o total.
-                "cgr_liquido": sum(cgr_liquido_item(i) for i in lista if integra_cgr(i)),
+                "cgr_liquido": sum(cgr_liquido_item(i) for i in lista if integra_cgr(i) and not sem_numero(i)),
                 "frete_fora_do_cgr": sum(i.valor_total for i in lista if not integra_cgr(i)),
             }
             for emp, lista in sorted(por_empresa.items())
@@ -365,9 +404,45 @@ def conferir_planilha(caminho: str, meses: list[str]) -> dict:
     return {"ok": True, "modelo": tipo, "modelo_rotulo": rotulo, "meses": linhas, "aviso": aviso}
 
 
-def salvar(periodo: str, itens: list[XMLItem]) -> dict:
+MOTIVO_NOTA_TARDIA = "Nota que só chega depois do período: conferir e regularizar quando chegar"
+
+
+def chave_nota(empresa: object, tipo: object, numero: object) -> tuple[str, str, str]:
+    """Identidade de uma nota (empresa + tipo + número), igual para a lida da pasta e a gravada:
+    supridor canônico ("TAG" = "Transportadora Associada de Gás"), tipo e número só com dígitos, sem zeros à esquerda."""
+    return (supridor_canonico(empresa), str(tipo or "").strip(), _normalizar_numero_nota(numero).lstrip("0"))
+
+
+def _chave_pendencia(empresa: object, numero: object) -> tuple[str, str]:
+    """`auditoria_pendencias` não guarda o tipo: casa por empresa + número."""
+    return (supridor_canonico(empresa), _normalizar_numero_nota(numero).lstrip("0"))
+
+
+def separar_digitadas(gravados: list[dict], itens: list[XMLItem]) -> tuple[list[dict], list[dict]]:
+    """Notas digitadas gravadas do mês → (continuam: não vieram na pasta; chegaram: a pasta agora traz
+    a nota com a mesma chave empresa + tipo + número, e a nota real substitui a digitada)."""
+    lidas = {chave_nota(i.empresa, i.tipo, i.numero) for i in itens}
+    digitadas = [g for g in gravados if g.get("origem") == ORIGEM_DIGITADA]
+    chegaram = [g for g in digitadas if chave_nota(g.get("empresa"), g.get("tipo"), g.get("numero")) in lidas
+                and chave_nota(g.get("empresa"), g.get("tipo"), g.get("numero"))[2]]
+    continuam = [g for g in digitadas if g not in chegaram]
+    return continuam, chegaram
+
+
+def salvar(periodo: str, itens: list[XMLItem], faltantes: list[dict] | None = None,
+           decisao: str | None = None, motivo: str | None = None, manter_digitadas: bool = False) -> dict:
     """Grava o CGR líquido do período (consolidação → recalcula RPV) e
-    substitui os itens auditados do período."""
+    substitui os itens auditados do período.
+
+    `faltantes`: notas que a comparação achou só na planilha. Com elas, `decisao` é obrigatória:
+    "incluir" (entram no CGR como notas digitadas, com aviso de que chegam depois do período) ou
+    "seguir_sem" (grava sem elas). A decisão fica em `auditoria_pendencias` e na trilha.
+    Gravar sem `faltantes` limpa as pendências antigas do mês (as notas dele foram trocadas).
+
+    `manter_digitadas` (Processar a pasta, sem planilha): as notas digitadas já gravadas no mês
+    continuam, com o CGR e o motivo de antes, e as decisões gravadas (incluída / sem a nota) ficam.
+    Exceções: a digitada cuja nota real veio agora na pasta (mesma empresa + tipo + número) é trocada
+    pela real, e a pendência dela sai; a que está em `faltantes` segue a decisão desta gravação."""
     from Src.Database.database import DatabasePMPV
     from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
 
@@ -377,12 +452,76 @@ def salvar(periodo: str, itens: list[XMLItem]) -> dict:
         raise ValueError(f"Período inválido: “{periodo}”. Escreva o mês com 3 letras e o ano com 4 dígitos, por exemplo Jan/2026.")
     if not itens:
         raise ValueError("Não há notas auditadas na lista para salvar. Audite a pasta do mês primeiro.")
+    sem_num = [i for i in itens if integra_cgr(i) and sem_numero(i)]
+    if sem_num:
+        raise ValueError(
+            f"{len(sem_num)} nota(s) ficaram sem número (leitura do PDF falhou) e não podem entrar no CGR sem você decidir. "
+            "Envie o XML delas ou tire o PDF da pasta e audite de novo.")
+    faltantes = faltantes or []
+    if faltantes and decisao not in ("incluir", "seguir_sem"):
+        raise ValueError(
+            f"A comparação achou {len(faltantes)} nota(s) só na planilha. Escolha antes de gravar: "
+            "incluir no cálculo (chega depois do período) ou seguir sem elas.")
+    incluir = bool(faltantes) and decisao == "incluir"
+    motivo = (motivo or "").strip()
+    if incluir and len(motivo) < 5:
+        raise ValueError("Escreva o motivo de incluir a nota à mão (ex.: a nota só chega depois do período).")
     cgr = calcular_totais(itens)["cgr_liquido"]
+    digitadas: list[dict] = []
+    if incluir:
+        existentes = {(i.empresa.casefold(), _normalizar_numero_nota(i.numero)) for i in itens}
+        for f in faltantes:
+            empresa, numero = str(f["empresa"]).strip(), str(f["numero"]).strip()
+            if (empresa.casefold(), _normalizar_numero_nota(numero)) in existentes:
+                raise ValueError(f"A nota {numero} de {empresa} já está nas notas auditadas: não dá para incluí-la de novo.")
+            if not f.get("cgr_liquido"):
+                raise ValueError(f"A nota {numero} de {empresa} está sem CGR na planilha: não dá para incluí-la no cálculo.")
+            motivo_nota = f"{motivo} (planilha, linha {f['linha_excel']})" if f.get("linha_excel") else motivo
+            tipo = f.get("tipo") or ("CT-e" if empresa_integra_cgr(empresa) else "NF-e")
+            digitadas.append({"empresa": empresa, "tipo": tipo, "numero": numero, "valor_total": float(f.get("valor_total") or 0.0),
+                              "volume_total": float(f.get("volume_total") or 0.0), "cgr_liquido": float(f["cgr_liquido"]),
+                              "origem": ORIGEM_DIGITADA, "motivo": motivo_nota})
+        cgr += sum(d["cgr_liquido"] for d in digitadas)
+    mantidas: list[dict] = []
+    chegaram: list[dict] = []
+    if manter_digitadas:
+        with DatabasePMPV() as db:
+            gravados = db.listar_auditoria_itens(periodo) or []
+        continuam, chegaram = separar_digitadas(gravados, itens)
+        decididas_agora = {_chave_pendencia(f["empresa"], f["numero"]) for f in faltantes}
+        mantidas = [
+            {"empresa": g.get("empresa") or "", "tipo": g.get("tipo") or "", "numero": g.get("numero") or "",
+             "valor_total": float(g.get("valor_total") or 0.0), "volume_total": float(g.get("volume_total") or 0.0),
+             "cgr_liquido": float(g.get("cgr_liquido") or 0.0), "origem": ORIGEM_DIGITADA, "motivo": g.get("motivo") or ""}
+            for g in continuam if _chave_pendencia(g.get("empresa"), g.get("numero")) not in decididas_agora
+        ]
+        cgr += sum(m["cgr_liquido"] for m in mantidas if _integra_cgr_gravado(m))
     with ServicosConsolidacao() as consolidacao:
         rpv = consolidacao.salvar_cgr(periodo, cgr)["rpv"]
     with DatabasePMPV() as db:
         db.salvar_auditoria_itens(periodo, itens_para_banco(itens))
-    return {"cgr_liquido": cgr, "rpv": rpv, "qtd_itens": len(itens)}
+        for d in digitadas + mantidas:
+            db.incluir_auditoria_item(periodo, d)
+        if manter_digitadas and not faltantes:
+            # As decisões já tomadas valem; só sai a pendência da nota que agora veio na pasta.
+            lidas = {_chave_pendencia(i.empresa, i.numero) for i in itens}
+            db.remover_pendencias_auditoria(periodo, [
+                p["id"] for p in db.listar_pendencias_auditoria(periodo)
+                if _chave_pendencia(p.get("empresa"), p.get("numero"))[1] and _chave_pendencia(p.get("empresa"), p.get("numero")) in lidas])
+        else:
+            db.substituir_pendencias_auditoria(
+                periodo, "incluida" if incluir else "sem_a_nota" if faltantes else None,
+                [{"empresa": str(f["empresa"]).strip(), "numero": str(f["numero"]).strip(), "cgr_liquido": f.get("cgr_liquido")} for f in faltantes],
+                motivo if incluir else "Gravado sem a nota: ela está só na planilha")
+    return {"cgr_liquido": cgr, "rpv": rpv, "qtd_itens": len(itens) + len(digitadas) + len(mantidas),
+            "qtd_digitadas_mantidas": len(mantidas),
+            "digitadas_trocadas": [f"{g.get('empresa')} · {g.get('tipo')} {g.get('numero')}" for g in chegaram]}
+
+
+def _pendencia_para_api(p: dict) -> dict:
+    return {"empresa": p["empresa"], "numero": p["numero"], "cgr_liquido": float(p.get("cgr_liquido") or 0.0),
+            "decisao": p["decisao"], "motivo": p.get("motivo") or "", "usuario_nome": p.get("usuario_nome"),
+            "data_hora": (p.get("data_hora") or "")[:16] or None}
 
 
 def historico() -> list[dict]:
@@ -394,11 +533,15 @@ def historico() -> list[dict]:
         for periodo in db.listar_periodos_auditoria():
             itens = db.listar_auditoria_itens(periodo) or []
             cons = db.buscar_consolidacao(periodo) or {}
+            digitadas = [g for g in itens if g.get("origem") == ORIGEM_DIGITADA]
             linhas.append({
                 "periodo": periodo,
                 "qtd_notas": len(itens),
+                "qtd_digitadas": len(digitadas),
+                "cgr_digitadas": sum(float(g.get("cgr_liquido") or 0.0) for g in digitadas if _integra_cgr_gravado(g)),
                 "cgr_gravado": float(cons.get("cgr") or 0.0),
                 "data_atualizacao": (cons.get("data_atualizacao") or "")[:16],
+                "pendencias": [_pendencia_para_api(p) for p in db.listar_pendencias_auditoria(periodo)],
             })
     from Src.common.periodos import ordenar_historico
     return ordenar_historico(linhas)
@@ -470,6 +613,9 @@ def incluir_nota(periodo: str, *, empresa: str, numero: str, cgr_liquido: float,
     chave = (empresa.casefold(), _normalizar_numero_nota(numero))
     with DatabasePMPV() as db:
         atuais = db.listar_auditoria_itens(periodo) or []
+        if not atuais:
+            # Sem notas gravadas o CGR viraria só esta nota (ex.: o estorno de −481.319,89): grave o mês antes.
+            raise ValueError(f"Este mês ainda não foi gravado. Grave a Auditoria de {periodo} antes de incluir uma nota.")
         if any((str(g.get("empresa") or "").casefold(), _normalizar_numero_nota(g.get("numero") or "")) == chave for g in atuais):
             raise ValueError(f"A nota {numero} de {empresa} já está gravada em {periodo}.")
         nova = {"empresa": empresa, "tipo": tipo, "numero": numero, "valor_total": float(valor_total or 0.0),
@@ -545,7 +691,7 @@ def prova_real(periodo: str) -> dict:
         "notas_digitadas": [
             {"id": g.get("id"), "empresa": g.get("empresa") or "", "tipo": g.get("tipo") or "",
              "numero": g.get("numero") or "", "cgr_liquido": float(g.get("cgr_liquido") or 0.0),
-             "motivo": g.get("motivo") or ""}
+             "motivo": g.get("motivo") or "", "data_registro": str(g.get("data_registro") or "")}
             for g in itens if g.get("origem") == ORIGEM_DIGITADA
         ],
         "data_atualizacao": (cons.get("data_atualizacao") or "")[:16],
@@ -576,7 +722,8 @@ def itens_gravados_como_xml(gravados: list[dict]) -> list[XMLItem]:
             valor_total=valor, icms=float(g.get("icms") or 0.0), icms_taxa=taxa,
             pis=float(g.get("pis") or 0.0), cofins=float(g.get("cofins") or 0.0),
             volume=int(round(vol)), status="", volume_total=vol,
-            caminho="devolucao" if cgr < 0 else "",
+            # O sinal do Balanceamento vem da empresa; só o que contraria isso vira "devolução".
+            caminho="devolucao" if (cgr < 0) != empresa_so_subtrai(g.get("empresa")) else "",
         ))
     return itens
 

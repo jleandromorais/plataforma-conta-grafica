@@ -8,25 +8,39 @@ O front (Front_end/) espera VITE_API_URL apontando para esta base + "/api"
 """
 from __future__ import annotations
 
+import logging
 import os
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from Src.api.auth import jwt_secret_definido
 from Src.api.perfis import controle_de_acesso
-from Src.api.errors import registrar_exception_handlers
+from Src.api.errors import instalar_captura_de_erro_inesperado, registrar_exception_handlers
 from Src.api.routers import auth as auth_router, auditoria, cgf, conciliacao, config, cascata, ciclo, dashboard, excel_final, nota_tecnica, periodos, pmpv, pr, pv, relatorio_trimestral, ret, rpv, scg, sr, tarifa, trilha, usuarios
+
+# /docs e /openapi.json mostram o mapa de todas as rotas: só ligados com API_DOCS=1 (no local, ver README).
+_docs = os.environ.get("API_DOCS", "0").strip() == "1"
 
 app = FastAPI(
     title="Plataforma Conta Gráfica — API",
     description="Backend FastAPI sobre Src/Services (fonte única dos cálculos).",
     version="0.1.0",
+    docs_url="/docs" if _docs else None,
+    redoc_url="/redoc" if _docs else None,
+    openapi_url="/openapi.json" if _docs else None,
 )
+
+if os.environ.get("PLATAFORMA_DB") and not jwt_secret_definido():
+    logging.getLogger(__name__).warning(
+        "JWT_SECRET não definido: o segredo do login fica guardado no banco, e quem tiver um backup do banco "
+        "consegue forjar acessos. Defina JWT_SECRET nas variáveis do servidor (docs/specs/SPEC_SEGURANCA.md, S7).")
 
 _origins = os.environ.get(
     "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
 ).split(",")
 
+instalar_captura_de_erro_inesperado(app)  # antes do CORS: fica por dentro dele
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_origins,

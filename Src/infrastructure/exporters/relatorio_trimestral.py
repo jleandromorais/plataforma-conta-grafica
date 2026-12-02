@@ -15,7 +15,7 @@ serve para avisar quando está ausente ou diferente.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 
@@ -77,6 +77,7 @@ def dados_do_trimestre(meses: list[str], planilha: str | None = None) -> dict:
 
     Com `planilha` (caminho da planilha da Conta Gráfica), as notas gravadas de
     cada mês também são comparadas com ela, pelo mesmo comparador da Auditoria."""
+    from Src.Database.database import DatabasePMPV
     from Src.Services.auditoria import servicos_auditoria_lote
     from Src.Services.apuracao.servicos_scg import ServicosSCG
 
@@ -95,6 +96,9 @@ def dados_do_trimestre(meses: list[str], planilha: str | None = None) -> dict:
         prova["auditoria"] = aud
         prova["notas_digitadas"] = aud.get("notas_digitadas") or []
         prova["possiveis_duplicatas_valor"] = aud.get("possiveis_duplicatas_valor") or []
+        # Decisões do "passo final" sobre a nota faltante: incluída (quem e quando) ou gravado sem ela.
+        with DatabasePMPV() as db:
+            prova["pendencias"] = db.listar_pendencias_auditoria(m)
         if planilha and prova["gravado"]:
             prova["planilha"] = (
                 {"periodo": m, "erro": erro_leitura, "tem_mes": False, "fontes_cgr": [], "so_na_planilha": [],
@@ -188,6 +192,46 @@ def _achados_planilha(m: str, pl: dict, add) -> None:
             add(m, "Planilha", "alta",
                 f"O total de {s['empresa']} no sistema difere da planilha em {brl(s.get('diferenca') or 0.0)}.",
                 "Abrir o Comparar com a planilha do mês e ver as notas desse supridor.")
+
+
+_RECIFE = timezone(timedelta(hours=-3))  # o SQLite grava CURRENT_TIMESTAMP em UTC; Pernambuco não tem horário de verão
+
+
+def _data_local(texto: str | None) -> str:
+    """"2026-11-26 15:50:00" (UTC) → "26/11/2026". Texto fora do formato: vazio."""
+    try:
+        quando = datetime.fromisoformat(str(texto or "").strip()[:19]).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return ""
+    return f"{quando.astimezone(_RECIFE):%d/%m/%Y}"
+
+
+def _chave_nota(empresa, numero) -> tuple[str, str]:
+    return str(empresa or "").strip().casefold(), str(numero or "").strip().lstrip("0")
+
+
+def notas_fora_dos_arquivos(d: dict) -> list[dict]:
+    """Notas que não vieram nos arquivos do mês e o que foi decidido sobre elas, para o relatório mostrar:
+    "incluida" = entrou no CGR à mão (nota digitada); "fora" = o mês foi gravado sem ela (decisão no passo final).
+    Cada item: mes, empresa, tipo, numero, cgr, decisao, motivo, quem, quando."""
+    saida: list[dict] = []
+    for p in d["provas"]:
+        pend = p.get("pendencias") or []
+        incluidas = {_chave_nota(x.get("empresa"), x.get("numero")): x for x in pend if x.get("decisao") == "incluida"}
+        for n in p.get("notas_digitadas") or []:
+            x = incluidas.get(_chave_nota(n.get("empresa"), n.get("numero"))) or {}
+            saida.append({"mes": p["periodo"], "empresa": n.get("empresa") or "", "tipo": n.get("tipo") or "",
+                          "numero": n.get("numero") or "", "cgr": float(n.get("cgr_liquido") or 0.0),
+                          "decisao": "incluida", "motivo": n.get("motivo") or "",
+                          "quem": x.get("usuario_nome") or "",
+                          "quando": _data_local(x.get("data_hora") or n.get("data_registro"))})
+        for x in pend:
+            if x.get("decisao") == "sem_a_nota":
+                saida.append({"mes": p["periodo"], "empresa": x.get("empresa") or "", "tipo": "",
+                              "numero": x.get("numero") or "", "cgr": float(x.get("cgr_liquido") or 0.0),
+                              "decisao": "fora", "motivo": x.get("motivo") or "", "quem": x.get("usuario_nome") or "",
+                              "quando": _data_local(x.get("data_hora"))})
+    return saida
 
 
 def achados(d: dict) -> list[dict]:
@@ -573,6 +617,24 @@ def montar(d: dict) -> bytes:
                [f"As contas de {len(gravados)} mês(es) fecham com as notas gravadas, parte por parte. "
                 "Nenhuma incongruência encontrada."] + sem_planilha, "ok")
 
+    # Nota que entrou no CGR à mão (ou que ficou de fora por decisão) aparece logo na 1ª página.
+    fora_dos_arquivos = notas_fora_dos_arquivos(d)
+    incluidas = [n for n in fora_dos_arquivos if n["decisao"] == "incluida"]
+    deixadas = [n for n in fora_dos_arquivos if n["decisao"] == "fora"]
+    if fora_dos_arquivos:
+        linhas_aviso = []
+        if incluidas:
+            linhas_aviso.append(f"{len(incluidas)} nota(s) entraram no CGR à mão, sem o arquivo da nota "
+                                f"(total {brl(sum(n['cgr'] for n in incluidas))}): "
+                                + "; ".join(f"{n['tipo']} {n['numero']} de {n['empresa']} ({curto(n['mes'])})".strip()
+                                            for n in incluidas) + ".")
+        if deixadas:
+            linhas_aviso.append(f"{len(deixadas)} nota(s) da planilha ficaram fora do CGR por decisão "
+                                f"(total {brl(sum(n['cgr'] for n in deixadas))}).")
+        linhas_aviso.append("Motivo, quem e quando: tabela “Notas que não vieram nos arquivos”, no Resumo.")
+        _caixa(doc, "Notas incluídas à mão neste trimestre" if incluidas else "Notas que ficaram fora do CGR",
+               linhas_aviso, "info")
+
     partes = [_estado(p, k) for p in gravados for k in ("cgr", "cgf", "ret", "rp")]
     conferem = sum(1 for e in partes if e == "ok")
     _cartoes(doc, [
@@ -594,6 +656,19 @@ def montar(d: dict) -> bytes:
         _par(doc, f"Mês a mês: {por_mes}.", tamanho=10, cor=_CINZA_TEXTO)
     else:
         _par(doc, "Nenhum mês do trimestre tem fechamento gravado.")
+    if fora_dos_arquivos:
+        _titulo(doc, "Notas que não vieram nos arquivos", 2)
+        _par(doc, "Notas que estão na planilha da Conta Gráfica, mas não vieram na pasta do mês (ex.: o fornecedor "
+                  "não mandou ou a nota chega depois do período), e o que foi decidido sobre cada uma.", tamanho=10)
+        _tabela(doc, ["Mês", "Nota", "CGR", "Decisão", "Motivo · quem · quando"], [
+            [curto(n["mes"]), f"{n['tipo']} {n['numero']} · {n['empresa']}".strip(), brl(n["cgr"]),
+             ("Incluída à mão no CGR", "info") if n["decisao"] == "incluida" else ("Ficou fora do CGR", "atencao"),
+             " · ".join(x for x in (n["motivo"] or "(sem motivo)", n["quem"], n["quando"]) if x)]
+            for n in fora_dos_arquivos
+        ], [1.6, 3.8, 2.7, 2.6, 5.9], direita={2})
+        _par(doc, "Nota incluída à mão: guardar o comprovante e, quando o arquivo chegar, conferir o valor. "
+                  "Se o mês for reprocessado pela pasta, a nota precisa ser incluída de novo.",
+             tamanho=9, cor=_CINZA_TEXTO)
 
     # ── 2. Resultado ──
     _titulo(doc, "2. Resultado do trimestre")

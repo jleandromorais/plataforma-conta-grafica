@@ -13,7 +13,7 @@ from typing import Any
 from Src.Services.comparacao.comparador_conta_grafica import _normalizar_numero_nota
 from Src.Services.comparacao.explicador_diferencas import TOL_VALOR, brl
 from Src.Services.auditoria.servicos_auditoria import XMLItem, empresa_integra_cgr
-from Src.Services.auditoria.servicos_auditoria_lote import cgr_liquido_item, integra_cgr
+from Src.Services.auditoria.servicos_auditoria_lote import cgr_liquido_item, integra_cgr, separar_digitadas
 from Src.Services.auditoria.supridores import supridor_canonico
 
 MAX_NOTAS = 15
@@ -40,9 +40,24 @@ def _juntar(linhas: list[tuple[tuple, float, bool]]) -> dict[tuple, dict]:
 
 def comparar_com_gravado(itens: list[XMLItem], gravados: list[dict], cgr_gravado: float | None = None) -> dict:
     """`cgr_gravado`: CGR do mês na consolidação. Se as notas gravadas não somam
-    esse valor, foram gravadas com uma regra antiga e o resumo avisa."""
+    esse valor, foram gravadas com uma regra antiga e o resumo avisa.
+
+    Notas digitadas (incluídas à mão, `origem="digitada"`) não vêm nos arquivos: ficam FORA da
+    comparação e são listadas em `digitadas` (o Processar as mantém ao gravar). A digitada cuja
+    nota real veio agora na pasta (mesma empresa + tipo + número) é comparada com a real e marcada
+    `chegou_na_pasta` (ao gravar, a real a substitui; não conta duas vezes)."""
     if not gravados:
         return _sem_notas_gravadas(itens)
+    continuam, chegaram = separar_digitadas(gravados, itens)
+    fora = {id(g) for g in continuam}
+    lista_digitadas = [
+        {"empresa": g.get("empresa") or "", "tipo": g.get("tipo") or "", "numero": str(g.get("numero") or ""),
+         "cgr_liquido": float(g.get("cgr_liquido") or 0.0), "motivo": g.get("motivo") or "", "chegou_na_pasta": g in chegaram}
+        for g in continuam + chegaram
+    ]
+    cgr_digitadas = sum(float(g.get("cgr_liquido") or 0.0) for g in continuam
+                        if g.get("tipo") == "NF-e" or empresa_integra_cgr(g.get("empresa", "")))
+    gravados = [g for g in gravados if id(g) not in fora]
     novos = _juntar([
         (_chave(i.empresa, i.tipo, i.numero, i.valor_total), cgr_liquido_item(i), str(i.status).upper() == "OCR")
         for i in itens if integra_cgr(i)
@@ -83,8 +98,28 @@ def comparar_com_gravado(itens: list[XMLItem], gravados: list[dict], cgr_gravado
         "por_empresa": empresas,
         "notas": notas[:MAX_NOTAS],
         "qtd_notas_diferentes": len(notas),
-        "resumo": _aviso_notas_antigas(total_antigo, cgr_gravado) + _resumo(empresas, notas),
+        "resumo": _aviso_notas_antigas(total_antigo + cgr_digitadas, cgr_gravado) + _resumo(empresas, notas)
+                  + _resumo_digitadas(lista_digitadas),
+        "qtd_digitadas": len(continuam),
+        "cgr_digitadas": cgr_digitadas,
+        "digitadas": lista_digitadas,
     }
+
+
+def _resumo_digitadas(digitadas: list[dict]) -> list[str]:
+    linhas = []
+    mantidas = [d for d in digitadas if not d["chegou_na_pasta"]]
+    if mantidas:
+        qtd = len(mantidas)
+        total = sum(d["cgr_liquido"] for d in mantidas)
+        linhas.append(f"{'1 nota incluída à mão' if qtd == 1 else f'{qtd} notas incluídas à mão'} ({brl(total)}) "
+                      f"não {'vem' if qtd == 1 else 'vêm'} nos arquivos: {'fica' if qtd == 1 else 'ficam'} fora desta comparação "
+                      f"e {'é mantida' if qtd == 1 else 'são mantidas'} ao gravar.")
+    for d in digitadas:
+        if d["chegou_na_pasta"]:
+            linhas.append(f"A nota {d['tipo']} {d['numero']} de {d['empresa']}, incluída à mão antes, agora veio na pasta: "
+                          "ao gravar, a nota da pasta substitui a digitada (não conta duas vezes).")
+    return linhas
 
 
 def _aviso_notas_antigas(soma_notas: float, cgr_gravado: float | None) -> list[str]:

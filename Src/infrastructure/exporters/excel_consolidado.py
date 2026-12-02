@@ -404,7 +404,7 @@ class ExcelConsolidado:
         ExcelConsolidado._sheet_pmpv(wb, db, pmpv_sessoes, meses_pmpv)
         ExcelConsolidado._sheet_progresso(wb, execucoes, periodo)
         for ws in wb.worksheets:
-            if ws.title not in ("SCG", "SR", "PR", "PV"):
+            if ws.title not in ("SCG", "SR", "PR", "PV", "Conferência"):
                 _arpe.aplicar_tema(ws)
 
         # A mensagem ao usuário é exibida por quem chamou (ou pelo tratador
@@ -445,6 +445,10 @@ class ExcelConsolidado:
         servico_pr = ServicosPR()
         try:
             pr = servico_pr.apurar_trimestre(meses_pr)
+            # PR digitado à mão (origem "manual") vale no lugar do calculado: é o que está em vigor.
+            manual = servico_pr._repo.buscar_pr(f"{label_pr}/{meses_pr[-1].split('/')[1]}")
+            if manual and (manual.get("origem") or "") == "manual" and manual.get("pr") is not None:
+                pr = {**pr, "pr": float(manual["pr"]), "manual": True, "motivo": manual.get("motivo") or ""}
             pv = ServicosPV(servico_pr._repo).buscar_trimestre(label_pr, int(meses_pr[0].split("/")[1]))
         finally:
             servico_pr._repo.fechar()
@@ -453,6 +457,7 @@ class ExcelConsolidado:
         _resultados_nt.sheet_sr(wb, meses, sr)
         _resultados_nt.sheet_pr(wb, pr)
         _resultados_nt.sheet_pv(wb, pv, meses_pr)
+        _resultados_nt.sheet_conferencia(wb, meses, pr, pv)
 
     # ── Sheet 1: Resumo Executivo ────────────────────────────────────────────
 

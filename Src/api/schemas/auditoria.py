@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -41,6 +41,7 @@ class TotaisAuditoria(BaseModel):
     qtd_nfe: int
     qtd_cte: int
     qtd_devolucoes: int
+    qtd_sem_numero: int = 0   # notas de número ilegível (OCR "N/A"): fora do CGR; gravar fica bloqueado
     valor_total_geral: float
     icms_cgr: float
     cgr_liquido: float
@@ -99,15 +100,47 @@ class ProcessarAuditoriaResponse(BaseModel):
     erros: list[str] = []   # frases de erro para o site (OCR suspeito, CGR x planilha)
 
 
+class NotaFaltante(BaseModel):
+    """Nota que a comparação achou só na planilha (números da planilha)."""
+    empresa: str
+    numero: str
+    cgr_liquido: float
+    valor_total: float | None = None
+    volume_total: float | None = None
+    linha_excel: int | None = None
+    tipo: str | None = None
+
+
+class PendenciaNota(BaseModel):
+    """Nota faltante e o que o analista decidiu ao gravar o mês."""
+    empresa: str
+    numero: str
+    cgr_liquido: float
+    decisao: Literal["incluida", "sem_a_nota"]
+    motivo: str = ""
+    usuario_nome: str | None = None
+    data_hora: str | None = None
+
+
 class SalvarAuditoriaRequest(BaseModel):
     periodo: str
     itens: list[ItemAuditoria]
+    # Notas que a comparação achou só na planilha. Com `faltantes`, a decisão é obrigatória:
+    # "incluir" (entram no CGR, chegam depois do período) ou "seguir_sem" (grava sem elas).
+    faltantes: list[NotaFaltante] = []
+    decisao_faltantes: Literal["incluir", "seguir_sem"] | None = None
+    motivo_faltantes: str | None = None   # obrigatório ao incluir (mesma regra do /incluir-nota)
+    # Processar a pasta (Painel): mantém as notas digitadas já gravadas no mês e as decisões delas.
+    # A digitada cuja nota real veio agora na pasta (mesma empresa + tipo + número) é trocada pela real.
+    manter_digitadas: bool = False
 
 
 class SalvarAuditoriaResponse(BaseModel):
     cgr_liquido: float
     rpv: float
     qtd_itens: int
+    qtd_digitadas_mantidas: int = 0       # notas digitadas que continuaram no mês (manter_digitadas)
+    digitadas_trocadas: list[str] = []    # digitadas trocadas pela nota real que veio na pasta
     cascata: Cascata | None = None  # prévia do SR, PR e PV (nada foi regravado); aprovar em /cascata/aplicar
 
 
@@ -167,8 +200,11 @@ class HistoricoAuditoriaLinha(BaseModel):
     periodo: str
     qtd_notas: int
     cgr_gravado: float
+    qtd_digitadas: int = 0       # notas incluídas à mão ("Incluir esta nota"): somem se o mês for regravado sem elas
+    cgr_digitadas: float = 0.0   # quanto elas somam no CGR
     data_atualizacao: str
     periodo_valido: bool = True  # False: período inválido gravado (ex.: "Teste2")
+    pendencias: list[PendenciaNota] = []  # nota que estava só na planilha quando o mês foi gravado
 
 
 class DiferencaNota(BaseModel):
@@ -189,6 +225,15 @@ class DiferencaEmpresa(BaseModel):
     diferenca: float
 
 
+class DigitadaDoMes(BaseModel):
+    empresa: str
+    tipo: str
+    numero: str
+    cgr_liquido: float
+    motivo: str = ""
+    chegou_na_pasta: bool = False   # a nota real veio agora na pasta: ao gravar, substitui a digitada
+
+
 class DiferencasAuditoriaResponse(BaseModel):
     tem_notas_gravadas: bool
     cgr_gravado_notas: float
@@ -198,4 +243,8 @@ class DiferencasAuditoriaResponse(BaseModel):
     notas: list[DiferencaNota]
     qtd_notas_diferentes: int
     resumo: list[str]
+    # Notas incluídas à mão: fora da comparação (o Processar as mantém ao gravar).
+    qtd_digitadas: int = 0
+    cgr_digitadas: float = 0.0
+    digitadas: list[DigitadaDoMes] = []
     erros: list[str] = []   # frases de erro para o site (processado x gravado além da tolerância)

@@ -22,7 +22,7 @@ comportamento antigo na hora): `PERFIS_ATIVOS=0` ou apague a variável.
 4. Conta nova nasce **`consulta`**. A primeira conta de uma instalação sem nenhum administrador nasce `administrador`.
 5. O perfil é lido do banco **a cada requisição** (não vai no token): trocar o perfil vale na hora, sem novo login.
 6. `GET/PUT /api/usuarios` exigem `administrador` **mesmo com `PERFIS_ATIVOS=0`** (rotas novas).
-7. Feche o auto-cadastro no Railway: `PERMITIR_CADASTRO=0` (o padrão é aberto).
+7. Feche o auto-cadastro no Railway: `PERMITIR_CADASTRO=0` (desde 26/11 o padrão já é fechado quando existe algum usuário).
 
 ## Perfis
 

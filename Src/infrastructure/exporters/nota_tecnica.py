@@ -106,7 +106,7 @@ def _titulo(doc, texto: str, nivel: int):
 
 
 def _par(doc, *partes, estilo="Normal", alinhar=WD_ALIGN_PARAGRAPH.JUSTIFY):
-    """Parágrafo com trechos: str, ("sigla", "PR", "ago/26-out/26") com subscrito,
+    """Parágrafo com trechos: str, ("sigla", "PR", "ago/26-out/26") → "PR (ago/26-out/26)",
     ("manual", texto) destacado em amarelo, ou ("negrito", texto)."""
     p = doc.add_paragraph(style=estilo)
     p.alignment = alinhar
@@ -114,8 +114,7 @@ def _par(doc, *partes, estilo="Normal", alinhar=WD_ALIGN_PARAGRAPH.JUSTIFY):
         if isinstance(parte, str):
             p.add_run(parte)
         elif parte[0] == "sigla":
-            p.add_run(parte[1])
-            p.add_run(parte[2]).font.subscript = True
+            p.add_run(f"{parte[1]} ({parte[2]})")
         elif parte[0] == "manual":
             r = p.add_run(parte[1])
             r.font.highlight_color = WD_COLOR_INDEX.YELLOW
@@ -259,7 +258,7 @@ def _quadros_pmpv(doc, d: dict) -> None:
               "para as Redes Locais.")
 
     # Quadro 1 — preço por supridor
-    _legenda(doc, f"Quadro 1 - Preço do Gás praticado pelos Supridores à Copergás – {mes_ano(mp[0])}-{mes_ano(mp[-1])}")
+    _legenda(doc, f"Quadro 1 – Preço do Gás praticado pelos Supridores à Copergás – {mes_ano(mp[0])}-{mes_ano(mp[-1])}")
     (i0, a0), (i1, a1) = _idx(mp[0]), _idx(mp[-1])
     vig = f"01/{i0 + 1:02d}/{a0} a {dias[-1]}/{i1 + 1:02d}/{a1}"
     linhas = [[vig if n == 0 else "", s["empresa"], _num(s["pm"][0], 4), _num(s["ptpl"][0], 4), _num(s["pg"][0], 4)]
@@ -291,7 +290,7 @@ def _quadros_pmpv(doc, d: dict) -> None:
     _par(doc, "O Volume Prospectivo (VP) é obtido pelas Quantidades Diárias Contratuais (QDC) de cada supridor "
               f"multiplicadas pelo número de dias do período de {por_extenso(mp)}, conforme apresentado no Quadro 3, "
               "a seguir.")
-    _legenda(doc, f"Quadro 3 - Volume Contratado aos Supridores pela Copergás – {mes_ano(mp[0])}-{mes_ano(mp[-1])}")
+    _legenda(doc, f"Quadro 3 – Volume Contratado aos Supridores pela Copergás – {mes_ano(mp[0])}-{mes_ano(mp[-1])}")
     tot = [sum(s["volume"][k] for s in sup) for k in range(3)]
     linhas = [[s["empresa"]] + [_num(v / n, 0) for v, n in zip(s["volume"], dias)] + [str(n) for n in dias]
               + [_num(v, 0) for v in s["volume"]] for s in sup]
@@ -304,7 +303,7 @@ def _quadros_pmpv(doc, d: dict) -> None:
     _mesclar(q3, len(q3.rows) - 1, 7, 9)
 
     # Quadro 4 — custo × volume = PMPV
-    _legenda(doc, f"Quadro 4 - Preço Médio Ponderado de Venda (PMPV) – {mes_ano(mp[0])}-{mes_ano(mp[-1])}")
+    _legenda(doc, f"Quadro 4 – Preço Médio Ponderado de Venda (PMPV) – {mes_ano(mp[0])}-{mes_ano(mp[-1])}")
     custo = [sum(pg * v for pg, v in zip(s["pg"], s["volume"])) for s in sup]
     vol_total = sum(tot)
     pmpv = round(sum(custo) / vol_total, 4) if vol_total else 0.0
@@ -323,6 +322,47 @@ def _quadros_pmpv(doc, d: dict) -> None:
                      f"({_num(d['pv']['pmpv'], 4)}).")
 
 
+def _quadro_tarifa_media(doc, d: dict) -> None:
+    """Quadro 9: Tarifa Média = PV + MB. A MB vem de `servicos_margem` (dados["margens"]);
+    ano sem MB cadastrada aparece como "não informada", sem inventar valor."""
+    margens, mp, pv = d.get("margens"), d["meses_pr"], d["pv"]
+    if margens is None:
+        _manual(doc, "Quadro 9 – Impacto na Tarifa Média (PMPV, PR, PV, MB e Tarifa Média).")
+        return
+    _par(doc, "O Quadro 9 apresenta a Tarifa Média Operacional, obtida pela soma do Preço de Venda (PV) com a "
+              "Margem de Distribuição (MB) do ano.")
+    _legenda(doc, f"Quadro 9 – Impacto na Tarifa Média Operacional – {mes_ano(mp[0])}-{mes_ano(mp[-1])}")
+    linhas = [[f"PMPV ({faixa(mp)})", "–", _num(pv["pmpv"], 4)], [f"PR ({faixa(mp)})", "–", _num(pv["pr"], 4)],
+              [f"PV ({faixa(mp)}) = PMPV + PR", "–", _num(pv["pv"], 4)]]
+    for m in margens:
+        mb = m["margem"]
+        linhas.append([f"MB {m['ano']}", str(m["ano"]), _num(mb, 4) if mb is not None else "não informada"])
+        linhas.append([f"Tarifa Média {m['ano']} = PV + MB", str(m["ano"]),
+                       _num(pv["pv"] + mb, 4) if mb is not None else "–"])
+    _tabela(doc, ["DESCRIÇÃO", "ANO", "VALOR (R$/m³)"], linhas, destaque={2, len(linhas) - 1},
+            larguras=[9, 2.5, 4.5])
+    if any(m["margem"] is None for m in margens):
+        _manual(doc, "Informar a MB do ano na tela PMPV para calcular a Tarifa Média.")
+    elif len({m["margem"] for m in margens}) > 1:
+        _manual(doc, "O trimestre cruza o ano e as MBs são diferentes: confirmar qual Tarifa Média vale.")
+
+
+def _quadro_conferencia(doc, d: dict) -> None:
+    """Quadro 10: prova de contas dos números da minuta (só compara, não recalcula o ciclo)."""
+    pr, pv, mp = d["pr"], d["pv"], d["meses_pr"]
+    testes = [
+        ("SCG + SR = Saldo Total a Recuperar", pr["scg_selic"] + pr["sr"], pr["saldo_total"], 0.01, 2),
+        ("Saldo Total ÷ VP = PR", round(pr["saldo_total"] / pr["vp"], 4) if pr["vp"] else 0.0, pr["pr"], 0.000101, 4),
+        ("PMPV + PR = PV", round(pv["pmpv"] + pv["pr"], 4), pv["pv"], 0.000101, 4),
+    ]
+    _legenda(doc, f"Quadro 10 – Conferência dos números – {mes_ano(mp[0])}-{mes_ano(mp[-1])}")
+    linhas = [[rot, _num(a, c), _num(b, c), "Confere" if abs(a - b) <= tol else "Diverge"]
+              for rot, a, b, tol, c in testes]
+    if pr.get("manual"):  # PR digitado à mão não sai da conta Saldo ÷ VP: não é divergência
+        linhas[1][3] = "PR manual"
+    _tabela(doc, ["VERIFICAÇÃO", "CALCULADO", "INFORMADO", "SITUAÇÃO"], linhas, larguras=[7.5, 3, 3, 2.5])
+
+
 # ── Documento ─────────────────────────────────────────────────────────────────
 
 def montar(d: dict) -> bytes:
@@ -339,9 +379,9 @@ def montar(d: dict) -> bytes:
     p.add_run().add_picture(str(_MODELOS / "logo_arpe.png"), width=Cm(6))
     for _ in range(3):
         doc.add_paragraph()
-    _par(doc, ("negrito", "NOTA TÉCNICA CTEEF No "), ("manual", "[XX]"), ("negrito", f"/{ano_pr}"),
+    _par(doc, ("negrito", "NOTA TÉCNICA CTEEF Nº "), ("manual", "[XX]"), ("negrito", f"/{ano_pr}"),
          alinhar=WD_ALIGN_PARAGRAPH.CENTER)
-    _par(doc, ("negrito", "PROCESSO SEI No "), ("manual", "[informar]"), alinhar=WD_ALIGN_PARAGRAPH.CENTER)
+    _par(doc, ("negrito", "PROCESSO SEI Nº "), ("manual", "[informar]"), alinhar=WD_ALIGN_PARAGRAPH.CENTER)
     for _ in range(3):
         doc.add_paragraph()
     _par(doc, ("negrito", "REPASSE DO CUSTO DO GÁS NATURAL E\nAPLICAÇÃO DO MECANISMO DA CONTA GRÁFICA"),
@@ -352,6 +392,16 @@ def montar(d: dict) -> bytes:
     i_cap, a_cap = _idx(_desloca(mp[0], -1))
     _par(doc, f"Recife, {_NOMES[i_cap]} de {a_cap}", alinhar=WD_ALIGN_PARAGRAPH.CENTER)
     doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+
+    # Resumo (sem numeração, para não deslocar os títulos do modelo)
+    _par(doc, ("negrito", "Resumo"), alinhar=WD_ALIGN_PARAGRAPH.LEFT)
+    _par(doc, f"Para o período de {por_extenso(mp)}, o Preço Médio Ponderado de Venda (PMPV) é de R$ "
+              f"{_num(pv['pmpv'], 4)}/m³ e a Parcela de Recuperação (PR) é de {com_sinal(pr_txt, 4, '/m³')}, o que "
+              f"resulta no Preço de Venda (PV) de R$ {_num(pv['pv'], 4)}/m³. A PR decorre do Saldo da Conta Gráfica "
+              f"(SCG) de {brl(scg_selic)} e do Saldo Remanescente (SR) de {brl(sr_total)}, ambos com a variação da "
+              f"SELIC, apurados em {por_extenso(ma)}, totalizando {brl(pr['saldo_total'])} a recuperar sobre o "
+              f"Volume Prospectivo (VP) de {_num(pr['vp'], 0)} m³.")
+    doc.add_paragraph()
 
     # 1. Objetivo
     _titulo(doc, "Objetivo", 0)
@@ -368,14 +418,14 @@ def montar(d: dict) -> bytes:
               "prevista no Anexo Único do Decreto Estadual nº 49.226 de 27 de julho de 2020, e que para a aplicação "
               "do mecanismo da Conta Gráfica foram observadas as disposições da Resolução ARPE nº 304, de 25 de "
               "agosto de 2025, que regulamenta o mecanismo da Conta Gráfica instituído pela Lei nº 17.641, de 5 de "
-              "janeiro de 2022 e acrescido à Lei 15.900, de 11 de outubro de 2016, aplicável às tarifas dos serviços "
+              "janeiro de 2022 e acrescido à Lei nº 15.900, de 11 de outubro de 2016, aplicável às tarifas dos serviços "
               "de distribuição de gás canalizado do mercado cativo no Estado de Pernambuco.")
 
     # 2. Pleito
     _titulo(doc, "Pleito Copergás", 0)
     _manual(doc, "Descrever o pleito: carta CT. COPERGÁS/PRE nº, data, Nota Técnica Copergás nº e documentos SEI; "
                  "supridores e comunicações de preço e volume do trimestre.")
-    _par(doc, "Para a Tarifa Média Operacional (Mercado Cativo), registra o Preço Médio Ponderado de Venda do gás "
+    _par(doc, "Para a Tarifa Média Operacional (Mercado Cativo), a Copergás registra o Preço Médio Ponderado de Venda do gás "
               f"(PMPV) no valor de R$ {_num(pv['pmpv'], 4)}/m³, o valor da Parcela de Recuperação (PR) referente ao "
               f"período de {faixa(ma)} no valor de {com_sinal(pr_txt, 4, '/m³')}, que resulta no Preço de Venda "
               f"(PV) no valor de R$ {_num(pv['pv'], 4)}/m³.")
@@ -452,7 +502,7 @@ def montar(d: dict) -> bytes:
     grupos: dict[tuple, list[str]] = {}
     for m in ma:
         grupos.setdefault(tuple(trimestre_pr_do_mes(m)), []).append(m)
-    itens = [f"saldo remanescente de {' e de '.join(mes_ano(m) for m in ms)} referente a PR{faixa(list(t))}"
+    itens = [f"saldo remanescente de {' e de '.join(mes_ano(m) for m in ms)} referente à PR ({faixa(list(t))})"
              for t, ms in grupos.items()]
     _par(doc, f"Ressalta-se que no período de {mes_ano(ma[0])} a {mes_ano(ma[-1])} foram apurados: "
               + "; e, ".join(itens) + ".")
@@ -481,14 +531,16 @@ def montar(d: dict) -> bytes:
     _par(doc, f"Por fim, o Quadro 7, a seguir, apresenta o cálculo da Parcela de Recuperação a ser aplicada no período "
               f"de {por_extenso(mp)} (", ("sigla", "PR", faixa(mp)), f"), que resultou no valor "
               f"{'positivo' if pr_txt >= 0 else 'negativo'} de {com_sinal(pr_txt, 4, '/m³')}.")
-    _legenda(doc, f"Quadro 7 – Parcela de Recuperação de {mes_ano(mp[0])}-{mes_ano(mp[-1])} (PR{faixa(mp)})")
+    _legenda(doc, f"Quadro 7 – Parcela de Recuperação (PR) – {mes_ano(mp[0])}-{mes_ano(mp[-1])}")
     _tabela(doc, ["DESCRIÇÃO", "VALOR"], [
         ["Saldo da Conta Gráfica - SCG (com variação SELIC)", brl(scg_selic)],
         ["Saldo Remanescente - SR (com variação SELIC)", brl(sr_total)],
         ["Saldo Total a Recuperar", brl(pr["saldo_total"])],
         [f"VP - Volume Prospectivo Contratado {faixa(mp)}", f"{_num(pr['vp'], 0)} m³"],
-        [f"Parcela de Recuperação (PR{faixa(mp)}) R$/m³", _num(pr_txt, 4)],
+        [f"Parcela de Recuperação PR ({faixa(mp)}) – R$/m³", _num(pr_txt, 4)],
     ], destaque={2, 4}, larguras=[11, 5])
+    if pr.get("manual"):
+        _par(doc, f"PR informado à mão: {pr.get('motivo') or 'sem motivo'}.")
 
     # 4.4 PV
     _titulo(doc, "Cálculo do Preço de Venda", 1)
@@ -497,15 +549,16 @@ def montar(d: dict) -> bytes:
               "conforme Quadro 8.")
     _legenda(doc, f"Quadro 8 – Cálculo do Preço de Venda (PV) – {mes_ano(mp[0])}-{mes_ano(mp[-1])}")
     _tabela(doc, ["DESCRIÇÃO", "VALOR (R$/m³)"], [
-        [f"PMPV{faixa(mp)}", _num(pv["pmpv"], 4)],
-        [f"PR{faixa(mp)}", _num(pv["pr"], 4)],
-        [f"PV{faixa(mp)} = PMPV + PR", _num(pv["pv"], 4)],
+        [f"PMPV ({faixa(mp)})", _num(pv["pmpv"], 4)],
+        [f"PR ({faixa(mp)})", _num(pv["pr"], 4)],
+        [f"PV ({faixa(mp)}) = PMPV + PR", _num(pv["pv"], 4)],
     ], destaque={2}, larguras=[11, 5])
 
     _titulo(doc, "Impacto do Repasse do Preço do GN e da aplicação do mecanismo da conta gráfica na Tarifa Média "
                  "Operacional", 1)
-    _manual(doc, "Quadro 9 – Impacto na Tarifa Média (PMPV, PR, PV, Margem Regulatória e Tarifa Média, trimestre "
-                 "atual × anterior) e impacto por supridor.")
+    _quadro_tarifa_media(doc, d)
+
+    _quadro_conferencia(doc, d)
 
     # 5. Considerações finais
     _titulo(doc, "Considerações Finais", 0)
@@ -542,6 +595,7 @@ def dados_do_ciclo(meses_apurados: list[str]) -> dict:
 
     mp = meses_do_pr(meses_apurados)
     mp_ant = [_desloca(m, -3) for m in mp]
+    from Src.Services.tarifa import servicos_margem
 
     def label(meses):
         return next(lb for lb, ms in TRIMESTRES_FISCAIS_ABREVS if ms[0] == meses[0].split("/")[0])
@@ -559,19 +613,26 @@ def dados_do_ciclo(meses_apurados: list[str]) -> dict:
     servico = ServicosPR()
     try:
         pr = servico.apurar_trimestre(mp)
+        # PR digitado à mão (origem "manual") vale no lugar do apurado: é o que está em vigor.
+        manual = servico._repo.buscar_pr(f"{label(mp)}/{mp[-1].split('/')[1]}")
+        if manual and (manual.get("origem") or "") == "manual" and manual.get("pr") is not None:
+            pr = {**pr, "pr": float(manual["pr"]), "manual": True, "motivo": manual.get("motivo") or ""}
         pv = ServicosPV(servico._repo).buscar_trimestre(label(mp), _idx(mp[0])[1])
         pv_ant = ServicosPV(servico._repo).buscar_trimestre(label(mp_ant), _idx(mp_ant[0])[1])
     finally:
         servico._repo.fechar()
     # A NT usa o PR apurado neste ciclo, não o que estiver salvo no módulo PR.
     avisos = [a for a in pv.get("avisos", []) if "PR de" not in a]
-    if abs(pv["pr"] - pr["pr"]) > 1e-9:
+    if abs(pv["pr"] - pr["pr"]) > 1e-9 and not pr.get("manual"):
         avisos.append(f"O PR salvo no módulo PR ({_num(pv['pr'], 4)}) difere do apurado ({_num(pr['pr'], 4)}); "
                       "a minuta usa o apurado — salve o PR na plataforma.")
     pv = {"pmpv": pv["pmpv"], "pr": pr["pr"], "pv": round(pv["pmpv"] + pr["pr"], 4), "avisos": avisos}
     return {"supridores": supridores_pmpv(mp), "supridores_anterior": supridores_pmpv(mp_ant),
             "meses_apurados": meses_apurados, "meses_pr": mp, "meses_pr_anterior": mp_ant,
-            "scg": scg, "sr": sr, "pr": pr, "pv": pv, "pv_anterior": pv_ant}
+            "scg": scg, "sr": sr, "pr": pr, "pv": pv, "pv_anterior": pv_ant,
+            # MB de cada ano que o trimestre do PR toca (Quadro 9)
+            "margens": [{"ano": a, "margem": servicos_margem.buscar_margem(a)["margem"]}
+                        for a in sorted({_idx(m)[1] for m in mp})]}
 
 
 def supridores_pmpv(meses_pr: list[str]) -> list[dict] | None:

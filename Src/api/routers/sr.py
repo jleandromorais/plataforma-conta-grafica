@@ -71,7 +71,7 @@ def propor_trimestre(
 ) -> SRPropostaResponse:
     """Calcula o SR do trimestre sozinho (VP, VF, PR, SELIC) e compara com o gravado.
     NÃO grava nada: quem grava é o /trimestre/salvar, depois que o analista confirma."""
-    resultado = uc.propor_trimestre(payload.labels_meses, buscar=servicos_selic.buscar_bcb)
+    resultado = uc.propor_trimestre(payload.labels_meses, buscar=servicos_selic.buscar_bcb, pr_digitado=payload.pr_digitado)
     return SRPropostaResponse(**resultado)
 
 

@@ -106,6 +106,14 @@ def deslocar_periodo(periodo: str, meses: int) -> str:
     return f"{numero_para_abrev(total % 12 + 1)}/{total // 12}"
 
 
+def trimestre_civil_do_periodo(periodo: str) -> list[str]:
+    """Os 3 meses do trimestre CIVIL (Jan–Mar, Abr–Jun, Jul–Set, Out–Dez) que contém `periodo`.
+    Mar/2025 → Jan/2025, Fev/2025, Mar/2025. Só depende do calendário, nunca do banco."""
+    mes, ano = normalizar_periodo(periodo).split("/")
+    primeiro = (abrev_para_numero(mes) - 1) // 3 * 3 + 1
+    return [f"{numero_para_abrev(primeiro + i)}/{ano}" for i in range(3)]
+
+
 def abrev_para_numero(abrev: str) -> int:
     """Converte abreviação PT (ex: 'Jan') para número de mês (1–12). Lança ValueError se inválido."""
     try:

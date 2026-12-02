@@ -199,8 +199,8 @@ def _agrupar_auditoria(itens: list[XMLItem]) -> dict[tuple[str, str], dict]:
         numero_norm = _normalizar_numero_nota(it.numero)
         if not numero_norm:
             continue
-        devolucao = "devol" in _token(it.caminho)
-        sinal = -1.0 if devolucao else 1.0
+        from Src.Services.auditoria.servicos_auditoria_lote import sinal_cgr
+        sinal = float(sinal_cgr(it))
         g = out.setdefault(_chave(it.empresa, numero_norm), {
             "empresa": supridor_canonico(it.empresa), "empresa_pasta": it.empresa, "tipo": it.tipo,
             "numero": str(it.numero), "numero_normalizado": numero_norm,

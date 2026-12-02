@@ -44,7 +44,7 @@ Sucesso = **bater centavo a centavo** com a planilha oficial (modelo do Alexandr
 | RET | Encargos de transporte | PDFs EAT + EC via OCR; `TAXA_EUR_BRL`, PIS/COFINS 0,0925 | `servicos_ret*.py`, `infrastructure/ocr/` |
 | RP | Recuperação de penalidades | Receitas (inclui TOP) − despesas de penalidade | `servicos_concilia*.py` |
 | SCG | Saldo da Conta Gráfica | `RPV + RET + RP` (+ SR anterior na NT) | `servicos_scg.py`, `ServicosConsolidacao.calcular_scg` |
-| SR | Saldo regulatório | `(VP − VF) × PR`, corrigido pela **SELIC** (Banco Central) | `servicos_sr.py`, `servicos_selic.py`, `sr_use_cases.py` |
+| SR | Saldo Remanescente | `(VP − VF) × PR`, corrigido pela **SELIC** (Banco Central) | `servicos_sr.py`, `servicos_selic.py`, `sr_use_cases.py` |
 | PR | Parcela de recuperação | `(SCG + SR) / VP`; `0.0` se `VP == 0` | `servicos_pr.py`, `servicos_pr_automatico.py` |
 | PV | Preço de venda | `PMPV + PR` | `servicos_pv.py` |
 

@@ -20,7 +20,7 @@ from starlette.background import BackgroundTask
 from Src.api import erros_ciclo
 from Src.api.schemas.comum import ProblemaArquivo
 from Src.api.schemas.duplicatas import RemoverNotaRequest, RemoverNotaResponse
-from Src.api.uploads import MAX_ARQUIVOS, descer_pasta_unica, gravar_arquivo, gravar_envio
+from Src.api.uploads import MAX_ARQUIVOS, descer_pasta_unica, gravar_arquivo, gravar_envio, pasta_de_download
 from Src.api.schemas.auditoria import (
     ComparacaoAuditoria,
     ConferirPlanilhaResponse,
@@ -197,7 +197,14 @@ def salvar(payload: SalvarAuditoriaRequest) -> SalvarAuditoriaResponse:
     """Grava o CGR (recalculado aqui a partir das notas) e os itens do período."""
     if not is_periodo_valido(payload.periodo):
         raise ValueError("Período inválido. Escolha o mês e o ano, por exemplo Jan/2026.")
-    salvo = lote.salvar(payload.periodo, [_item_da_api(i) for i in payload.itens])
+    itens = [_item_da_api(i) for i in payload.itens]
+    # Só o Processar a pasta pede para manter as notas digitadas; os outros chamam como antes.
+    extra = {"manter_digitadas": True} if payload.manter_digitadas else {}
+    if payload.faltantes:
+        salvo = lote.salvar(payload.periodo, itens, [f.model_dump() for f in payload.faltantes],
+                            payload.decisao_faltantes, payload.motivo_faltantes, **extra)
+    else:
+        salvo = lote.salvar(payload.periodo, itens, **extra)
     # O CGR mudou o SCG do mês: SR, PR e PV ficam como estão; a prévia vai em `cascata`.
     return SalvarAuditoriaResponse(**salvo, cascata=servicos_cascata.previa_sem_falhar([payload.periodo]))
 
@@ -251,15 +258,15 @@ async def relatorio(request: Request) -> FileResponse:
     if not itens:
         raise ValueError("Não há notas na lista para gerar o relatório. Audite a pasta do mês primeiro.")
     periodo = str(form.get("periodo") or "")
-    tmp = Path(tempfile.mkdtemp(prefix="auditoria_rel_"))
-    planilha = gravar_arquivo(form, "planilha", tmp, "planilha")
-    comp, _ = await run_in_threadpool(_comparar, itens, planilha, periodo)
-    nome = f"Auditoria_{(normalizar_periodo(periodo) or 'sem-periodo').replace('/', '-')}.xlsx"
-    destino = tmp / nome
-    await run_in_threadpool(
-        ExcelAuditoria.gerar_relatorio_auditoria, itens, str(destino),
-        lote.calcular_totais(itens)["cgr_liquido"], comp,
-    )
+    with pasta_de_download("auditoria_rel_") as tmp:
+        planilha = gravar_arquivo(form, "planilha", tmp, "planilha")
+        comp, _ = await run_in_threadpool(_comparar, itens, planilha, periodo)
+        nome = f"Auditoria_{(normalizar_periodo(periodo) or 'sem-periodo').replace('/', '-')}.xlsx"
+        destino = tmp / nome
+        await run_in_threadpool(
+            ExcelAuditoria.gerar_relatorio_auditoria, itens, str(destino),
+            lote.calcular_totais(itens)["cgr_liquido"], comp,
+        )
     return FileResponse(
         destino, filename=nome,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

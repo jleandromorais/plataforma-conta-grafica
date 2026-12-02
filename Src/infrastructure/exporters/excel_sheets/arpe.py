@@ -24,7 +24,9 @@ TEXTO_SUAVE = "596577"
 BRL = 'R$ #,##0.00;[Red]-R$ #,##0.00'
 TARIFA = '0.0000;[Red]-0.0000'
 VOLUME = '#,##0.00;[Red]-#,##0.00'
-PCT = '0.000000'
+# tolerância da prova de contas (arredondamento): reais e tarifas de 4 casas
+TOLERANCIA = {"R$": 0.01, "R$/m³": 0.000101}
+PCT = '0.000000"%"'  # o valor já está em %, só ganha o símbolo na tela
 
 _LADO = Side(style="thin", color=BORDA)
 _BORDA = Border(left=_LADO, right=_LADO, top=_LADO, bottom=_LADO)
@@ -89,9 +91,10 @@ def cabecalho(ws, linha: int, rotulos: list[str]) -> None:
         c.fill, c.font, c.border = _fill(AZUL), _font(True, "FFFFFF"), _BORDA
         c.alignment = Alignment(horizontal="left" if i == 1 else "center", vertical="center", wrap_text=True)
     ws.row_dimensions[linha].height = 24
-    if not ws.print_title_rows and linha <= 8:
-        ws.print_title_rows = f"1:{linha}"
-    if not ws.freeze_panes and linha <= 8:
+    if not getattr(ws, "_cabecalho_visto", False):  # só o 1º cabeçalho da aba
+        ws._cabecalho_visto = True
+        if not ws.print_title_rows and linha <= 8:
+            ws.print_title_rows = f"1:{linha}"  # repete o cabeçalho em cada página impressa
         ws.freeze_panes = f"A{linha + 1}"
 
 
@@ -172,6 +175,7 @@ def aplicar_tema(ws) -> None:
             if c.value is not None and c.coordinate not in mescladas:
                 larguras[c.column] = max(larguras.get(c.column, 0), _largura(c))
 
+    _congelar_cabecalho(ws, mescladas)
     for col, w in larguras.items():
         dim = ws.column_dimensions[get_column_letter(col)]
         if (dim.width or 8.43) < w:
@@ -182,6 +186,19 @@ def aplicar_tema(ws) -> None:
     if not ws.sheet_properties.tabColor:
         ws.sheet_properties.tabColor = AZUL
     configurar_impressao(ws)
+
+
+def _congelar_cabecalho(ws, mescladas: set[str]) -> None:
+    """Congela até a 1ª linha de cabeçalho (2+ células azuis fora de mesclagem, nas
+    primeiras 15 linhas). Não mexe em aba que já tem painel congelado."""
+    if ws.freeze_panes is not None:
+        return
+    for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 15)):
+        azuis = [c for c in row if c.coordinate not in mescladas and c.value is not None
+                 and c.fill is not None and c.fill.fill_type == "solid" and _rgb(c.fill.fgColor) == AZUL]
+        if len(azuis) >= 2:
+            ws.freeze_panes = f"A{row[0].row + 1}"
+            return
 
 
 def _largura(c) -> float:

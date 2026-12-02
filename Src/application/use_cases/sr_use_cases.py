@@ -156,7 +156,8 @@ class SRUseCases:
         na tarifa de M, o do trimestre fiscal (Nov–Jan, Fev–Abr, Mai–Jul, Ago–Out)
         que contém o próprio mês — a mesma chave em que a tela PR grava o PR
         aplicado nesse trimestre (Out → "Ago - Out"; Nov, Dez → "Nov - Jan"). 1º o PR salvo na tela PR para essa
-        chave ("salvo"); 2º estimado por (SCG + SR) ÷ VP ("estimado"); senão "ausente".
+        chave ("salvo", ou "manual" se o analista o digitou na tela SR/PR com motivo); 2º estimado por
+        (SCG + SR) ÷ VP ("estimado"); senão "ausente".
         `pr_chave` diz a chave do PR usado ("" se não é "salvo").
         `sessao_id` fica na assinatura por compatibilidade; o VP não depende dela."""
         resultado = []
@@ -171,7 +172,8 @@ class SRUseCases:
                 chave = chave_pr_do_mes(periodo)
                 pr_tela = self.repo.buscar_pr(chave)
                 pr = float((pr_tela or {}).get("pr") or 0.0)
-                pr_origem = "salvo" if pr else "ausente"
+                manual = bool(pr) and (pr_tela or {}).get("origem") == "manual"
+                pr_origem = ("manual" if manual else "salvo") if pr else "ausente"
                 pr_chave = chave if pr else ""
                 if pr == 0.0 and vp > 0:
                     pr_row = self.repo.buscar_sr(periodo)
@@ -181,17 +183,27 @@ class SRUseCases:
                     pr = (scg_m + sr_m) / vp if vp else 0.0
                     pr_origem = "estimado" if pr else "ausente"
 
+                extra = {}
+                if manual:   # quem digitou, quando e por quê: a tela mostra "PR manual · valor · motivo · data"
+                    extra = {"pr_motivo": (pr_tela or {}).get("motivo") or "", "pr_usuario": (pr_tela or {}).get("usuario_nome") or "",
+                             "pr_data": str((pr_tela or {}).get("data_atualizacao") or "")[:16]}
                 resultado.append({"mes": periodo, "vp": vp, "vf": vf, "pr": pr,
-                                  "pr_origem": pr_origem, "pr_chave": pr_chave})
+                                  "pr_origem": pr_origem, "pr_chave": pr_chave, **extra})
         finally:
             servicos_cons.fechar()
         return resultado
 
-    def propor_trimestre(self, labels_meses: list[str], buscar=None) -> dict[str, Any]:
+    def propor_trimestre(self, labels_meses: list[str], buscar=None, pr_digitado: dict[str, float] | None = None) -> dict[str, Any]:
         """Proposta do SR do trimestre: calcula VP, VF, PR e SELIC sozinho, compara
-        com o que está gravado e diz o que impede de gravar. SÓ LÊ: não grava nada."""
+        com o que está gravado e diz o que impede de gravar. SÓ LÊ: não grava nada.
+        `pr_digitado` ({mês: PR}) é o PR que o analista está digitando: entra na conta do mês SEM PR salvo (origem
+        "digitado") e segue bloqueando a gravação até o PR ser gravado com motivo (POST /pr/manual)."""
         buscar = buscar or servicos_selic.buscar_bcb
         base = self.carregar_vp_vf_pr(0, labels_meses)
+        for b in base:
+            digitado = float((pr_digitado or {}).get(b["mes"]) or 0.0)
+            if digitado and b["pr_origem"] in ("estimado", "ausente"):
+                b["pr"], b["pr_origem"] = arredondar_tarifa(digitado), "digitado"
 
         # SELIC do Banco Central (trimestre aberto ou BC fora do ar → 0, com aviso).
         selic = {"disponivel": False, "fecha_em": "", "fonte": "Banco Central (série 11)", "mensagem": ""}
@@ -240,6 +252,11 @@ class SRUseCases:
                 msg = f"Não há PR salvo para {mes} (trimestre {tri_pr}): rode a tela PR."
                 alertas.append({"codigo": "pr_ausente", "mensagem": msg})
                 bloqueios.append(msg)
+            elif b["pr_origem"] == "digitado":
+                msg = (f"O PR de {mes} ({_num(b['pr'], 4)}) foi digitado e ainda não foi gravado: grave o PR do trimestre "
+                       f"{tri_pr} com o motivo antes de gravar o SR.")
+                alertas.append({"codigo": "pr_digitado", "mensagem": msg})
+                bloqueios.append(msg)
             elif b["pr_origem"] == "estimado":
                 # Estimativa (SCG + SR) ÷ VP é circular e já deu SR muito errado: não se grava em cima dela.
                 msg = (f"O PR de {mes} é só uma estimativa (não há PR salvo para o trimestre {tri_pr}): "
@@ -271,6 +288,7 @@ class SRUseCases:
                                     "mensagem": f"Difere do gravado em {mes}: " + "; ".join(difs) + "."})
 
             linhas.append({**c, "pr_origem": b["pr_origem"], "pr_chave": b["pr_chave"],
+                           "pr_motivo": b.get("pr_motivo", ""), "pr_usuario": b.get("pr_usuario", ""), "pr_data": b.get("pr_data", ""),
                            "gravado": gravado, "alertas": alertas})
 
         total_gravado = sum(float(x.get("sr_selic") or 0.0) for x in gravados.values()) if gravados else None

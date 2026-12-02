@@ -89,30 +89,42 @@ def atualizar_do_mes(periodo: str, repo: SqlitePRRepository | None = None, grava
 
     Com `gravar=False` só calcula: `pr` e `pv` trazem os valores novos, nada é escrito.
     `sr_linhas` (só para a prévia) são as linhas do SR novo, ainda não gravado: o PR é calculado com elas.
-    `com_pv=False` para no PR (aprovação por etapa): o PV não é calculado nem gravado."""
+    `com_pv=False` para no PR (aprovação por etapa): o PV não é calculado nem gravado.
+    PR salvo com origem "manual" (digitado pelo analista) NUNCA é regravado: `pr` é o manual,
+    `pr_manual` vem True e `avisos` explica; o PV segue com ele. Só o DELETE /pr/manual volta ao automático."""
     meses_pr = meses_do_pr_do_civil(periodo)
     label = _FISCAIS[meses_pr[0].split("/")[0]]
     proprio = repo is None
     repo = repo or SqlitePRRepository()
     try:
         servico_pr = ServicosPR(repo)
-        apuracao = servico_pr.apurar_trimestre(meses_pr, sr_linhas=sr_linhas) if sr_linhas is not None             else servico_pr.apurar_trimestre(meses_pr)
-        resultado = {"meses_pr": meses_pr, "atualizado": False, "pr_antes": None, "pr": None,
-                     "pv_antes": None, "pv": None, "pendencias": list(apuracao["pendencias"])}
-        if resultado["pendencias"]:
-            return resultado
-
         # Mesmas chaves das telas: o PR usa o ano do último mês ("Nov - Jan/2027"),
         # o PV o do 1º mês ("Nov - Jan/2026"), como o PMPV.
         chave_pr = f"{label}/{meses_pr[-1].split('/')[1]}"
         antes = repo.buscar_pr(chave_pr)
-        resultado["pr_antes"] = float(antes["pr"]) if antes and antes.get("pr") is not None else None
-        if gravar:
-            pr = servico_pr.salvar_valores(chave_pr, apuracao["scg_selic"], apuracao["sr"], apuracao["vp"])
-            resultado.update(atualizado=True, pr=pr)
+        if antes and (antes.get("origem") or "") == "manual" and antes.get("pr") is not None:
+            # PR digitado pelo analista: a cascata NUNCA o regrava. O PV segue com ele.
+            pr = float(antes["pr"])
+            motivo = (antes.get("motivo") or "").strip()
+            resultado = {"meses_pr": meses_pr, "atualizado": True, "pr_antes": pr, "pr": pr,
+                         "pv_antes": None, "pv": None, "pendencias": [], "pr_manual": True,
+                         "avisos": [f"PR de {chave_pr} foi informado à mão ({motivo or 'sem motivo'}) e foi mantido; "
+                                    "para voltar ao automático use 'Voltar ao automático' na tela SR."]}
         else:
-            pr = apuracao["pr"]  # mesma conta, já arredondada em 4 casas por `apurar_pr_nt`
-            resultado.update(pr=pr)
+            apuracao = servico_pr.apurar_trimestre(meses_pr, sr_linhas=sr_linhas) if sr_linhas is not None \
+                else servico_pr.apurar_trimestre(meses_pr)
+            resultado = {"meses_pr": meses_pr, "atualizado": False, "pr_antes": None, "pr": None,
+                         "pv_antes": None, "pv": None, "pendencias": list(apuracao["pendencias"]),
+                         "pr_manual": False, "avisos": []}
+            if resultado["pendencias"]:
+                return resultado
+            resultado["pr_antes"] = float(antes["pr"]) if antes and antes.get("pr") is not None else None
+            if gravar:
+                pr = servico_pr.salvar_valores(chave_pr, apuracao["scg_selic"], apuracao["sr"], apuracao["vp"])
+                resultado.update(atualizado=True, pr=pr)
+            else:
+                pr = apuracao["pr"]  # mesma conta, já arredondada em 4 casas por `apurar_pr_nt`
+                resultado.update(pr=pr)
 
         if not com_pv:
             return resultado

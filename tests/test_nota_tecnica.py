@@ -57,7 +57,7 @@ def test_minuta_traz_os_valores_da_nt_15_2026():
     assert "5.395.712,81" in texto and "1.809.170,03" in texto and "133.917.011 m³" in texto
     assert "2,3732" in texto
     assert "um aumento de 3,36%" in texto  # 2,3597 / 2,2829 − 1
-    assert "saldo remanescente de abril/2026 referente a PRfev/26-abr/26" in texto
+    assert "saldo remanescente de abril/2026 referente à PR (fev/26-abr/26)" in texto
 
 
 def test_api_devolve_docx(monkeypatch):
@@ -90,7 +90,7 @@ def test_quadros_1_a_4_do_pmpv():
     d["supridores"] = SUP
     d["supridores_anterior"] = [{**SUP[0], "pg": [2.2144] * 3}, {**SUP[1], "pg": [2.2386] * 3}]
     texto = _texto(nt.montar(d))
-    assert "Quadro 1 - Preço do Gás praticado pelos Supridores" in texto
+    assert "Quadro 1 – Preço do Gás praticado pelos Supridores" in texto
     assert "01/08/2026 a 31/10/2026" in texto
     assert "+1,89%" in texto and "+15,06%" in texto          # Quadro 2, como na NT 15/2026
     assert "947.700" in texto and "28.431.000" in texto       # Quadro 3: QDC = volume ÷ dias
@@ -102,3 +102,85 @@ def test_sem_sessao_de_pmpv_avisa():
     d = _dados()
     d["supridores"] = None
     assert "Sessão de PMPV de ago/26-out/26 não encontrada" in _texto(nt.montar(d))
+
+
+def test_redacao_padronizada():
+    texto = _texto(nt.montar(_dados()))
+    assert "NOTA TÉCNICA CTEEF Nº" in texto and "PROCESSO SEI Nº" in texto
+    assert "Lei nº 15.900" in texto
+    assert "a Copergás registra o Preço Médio Ponderado de Venda" in texto
+
+
+def test_resumo_no_comeco_com_os_mesmos_numeros():
+    texto = _texto(nt.montar(_dados()))
+    i_resumo, i_objetivo = texto.index("Resumo"), texto.index("Objetivo")
+    assert i_resumo < i_objetivo
+    resumo = texto[i_resumo:i_objetivo]
+    for n in ("2,3597", "2,3732", "1.839.469,78", "133.917.011 m³"):
+        assert n in resumo
+
+
+def test_siglas_sem_subscrito_no_texto_e_nas_tabelas():
+    texto = _texto(nt.montar(_dados()))
+    assert "PR (ago/26-out/26)" in texto and "PMPV (ago/26-out/26)" in texto
+    assert "PV (ago/26-out/26) = PMPV + PR" in texto
+    assert "PRago/26" not in texto and "PMPVago/26" not in texto
+
+
+def test_quadro_9_tarifa_media_pv_mais_mb():
+    d = _dados()
+    d["margens"] = [{"ano": 2026, "margem": 0.5410}]
+    texto = _texto(nt.montar(d))
+    assert "Quadro 9 – Impacto na Tarifa Média Operacional" in texto
+    assert "0,5410" in texto and "2,9142" in texto  # 2,3732 + 0,5410
+
+
+def test_quadro_9_sem_mb_diz_que_nao_informada():
+    d = _dados()
+    d["margens"] = [{"ano": 2026, "margem": None}]
+    texto = _texto(nt.montar(d))
+    assert "não informada" in texto and "Informar a MB do ano" in texto
+
+
+def test_quadro_10_conferencia_confere_e_diverge():
+    d = _dados()
+    d["pr"]["scg_selic"], d["pr"]["sr"], d["pr"]["saldo_total"] = 1839469.78, -30299.75, 1809170.03
+    texto = _texto(nt.montar(d))
+    assert "Quadro 10 – Conferência dos números" in texto and texto.count("Confere") == 3
+    d["pr"]["saldo_total"] = 999.0
+    assert "Diverge" in _texto(nt.montar(d))
+
+
+def test_dados_do_ciclo_traz_mb_do_banco_temporario(tmp_path, monkeypatch):
+    from Src.Database.database import DatabasePMPV
+    caminho = tmp_path / "t.db"
+    with DatabasePMPV(db_path=str(caminho)):
+        pass
+    monkeypatch.setenv("PLATAFORMA_DB", str(caminho))
+    from Src.Services.tarifa import servicos_margem
+    assert servicos_margem.buscar_margem(2026)["margem"] == 0.5410
+    assert servicos_margem.buscar_margem(2027)["margem"] is None
+
+
+# ── B2 (25/11): PR digitado à mão vale na minuta ─────────────────────────────
+
+def test_dados_do_ciclo_usa_o_pr_manual_salvo(tmp_path, monkeypatch):
+    from Src.Database.database import DatabasePMPV
+    caminho = tmp_path / "t.db"
+    with DatabasePMPV(db_path=str(caminho)) as db:
+        db.salvar_pr_manual("Ago - Out/2026", -0.0321, "Valor oficial da planilha da NT")
+    monkeypatch.setenv("PLATAFORMA_DB", str(caminho))
+    d = nt.dados_do_ciclo(MA)  # Abr–Jun/2026 alimenta o PR Ago - Out/2026
+    assert d["pr"]["manual"] is True and d["pr"]["pr"] == pytest.approx(-0.0321)
+    assert d["pr"]["motivo"] == "Valor oficial da planilha da NT"
+    assert d["pv"]["pr"] == pytest.approx(-0.0321)
+    assert not any("difere do apurado" in a for a in d["pv"]["avisos"])
+
+
+def test_minuta_com_pr_manual_mostra_o_motivo_e_nao_acusa_diverge():
+    d = _dados()
+    d["pr"].update(pr=-0.0321, manual=True, motivo="Valor oficial da planilha da NT")
+    d["pv"].update(pr=-0.0321, pv=round(2.3597 - 0.0321, 4))
+    texto = _texto(nt.montar(d))
+    assert "PR informado à mão: Valor oficial da planilha da NT" in texto
+    assert "PR manual" in texto and "Diverge" not in texto

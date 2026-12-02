@@ -5,7 +5,10 @@ Variáveis de ambiente (opcionais):
     JWT_SECRET          segredo do token; se ausente, um aleatório é gerado e
                         guardado no banco (tokens sobrevivem a reinícios);
     JWT_EXPIRA_HORAS    validade do token (padrão 12);
-    PERMITIR_CADASTRO   "0" fecha o auto-cadastro (padrão "1");
+    PERMITIR_CADASTRO   "1" abre o auto-cadastro, "0" fecha; sem a variável, fica fechado
+                        (só abre enquanto não há nenhum usuário, para criar o 1º administrador);
+    DOMINIOS_PERMITIDOS domínios de e-mail com acesso (padrão "arpe.pe.gov.br");
+    EMAILS_PERMITIDOS   e-mails avulsos com acesso (padrão "teste@gmail.com");
     PERFIS_ATIVOS       "1" faz valer a matriz de perfis (padrão "0": todo usuário logado pode tudo).
 
 Perfis (tabela `usuario_perfis`): consulta, operador, aprovador, analista, administrador. Uma pessoa pode
@@ -19,7 +22,9 @@ import os
 import re
 import secrets
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from typing import Iterator
 
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -28,14 +33,36 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from Src.common.app_paths import caminho_banco
 
 PERFIS = ("consulta", "operador", "aprovador", "analista", "administrador")
+DOMINIOS_PERMITIDOS_PADRAO = "arpe.pe.gov.br"
+EMAILS_PERMITIDOS_PADRAO = "teste@gmail.com"
+_FORA_DA_LISTA = ("Só e-mails @arpe.pe.gov.br têm acesso a este sistema. Use o seu e-mail da ARPE "
+                  "ou peça acesso ao administrador.")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _SCRYPT = dict(n=2**14, r=8, p=1, dklen=32)
 _bearer = HTTPBearer(auto_error=False)
 
 
-def _conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(caminho_banco()))
+_BANCOS_PREPARADOS: set[str] = set()  # bancos em que as tabelas de login já foram conferidas
+
+
+@contextmanager
+def _conn() -> Iterator[sqlite3.Connection]:
+    """Conexão curta: confirma (ou desfaz, se der erro) e fecha ao sair do `with`.
+    As tabelas de login são criadas uma vez por banco, não a cada requisição."""
+    caminho = str(caminho_banco())
+    conn = sqlite3.connect(caminho)
     conn.row_factory = sqlite3.Row
+    try:
+        if caminho not in _BANCOS_PREPARADOS:
+            _criar_tabelas(conn)
+            _BANCOS_PREPARADOS.add(caminho)
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def _criar_tabelas(conn: sqlite3.Connection) -> None:
     conn.execute(
         """CREATE TABLE IF NOT EXISTS usuarios (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -56,7 +83,6 @@ def _conn() -> sqlite3.Connection:
         )"""
     )
     _migrar_perfis(conn)
-    return conn
 
 
 def _migrar_perfis(conn: sqlite3.Connection) -> None:
@@ -112,7 +138,17 @@ def definir_perfis(uid: int, perfis: list[str]) -> dict:
 
 
 def cadastro_aberto() -> bool:
-    return os.environ.get("PERMITIR_CADASTRO", "1").strip() != "0"
+    """Fechado por padrão. PERMITIR_CADASTRO=1 abre, =0 fecha. Sem a variável, só abre enquanto o banco
+    não tem nenhum usuário (para criar o 1º administrador de uma instalação nova)."""
+    valor = os.environ.get("PERMITIR_CADASTRO", "").strip()
+    if valor:
+        return valor != "0"
+    with _conn() as c:
+        return c.execute("SELECT 1 FROM usuarios LIMIT 1").fetchone() is None
+
+
+def jwt_secret_definido() -> bool:
+    return bool(os.environ.get("JWT_SECRET", "").strip())
 
 
 def _segredo() -> str:
@@ -120,12 +156,9 @@ def _segredo() -> str:
     if env:
         return env
     with _conn() as c:
-        row = c.execute("SELECT valor FROM auth_config WHERE chave='jwt_secret'").fetchone()
-        if row:
-            return row["valor"]
-        novo = secrets.token_hex(32)
-        c.execute("INSERT INTO auth_config(chave, valor) VALUES('jwt_secret', ?)", (novo,))
-        return novo
+        # INSERT OR IGNORE: duas requisições ao mesmo tempo na 1ª subida ficam com o mesmo segredo (sem erro 500).
+        c.execute("INSERT OR IGNORE INTO auth_config(chave, valor) VALUES('jwt_secret', ?)", (secrets.token_hex(32),))
+        return c.execute("SELECT valor FROM auth_config WHERE chave='jwt_secret'").fetchone()["valor"]
 
 
 def hash_senha(senha: str) -> str:
@@ -143,6 +176,20 @@ def conferir_senha(senha: str, armazenado: str) -> bool:
         return False
 
 
+def _lista_env(variavel: str, padrao: str) -> set[str]:
+    return {x.strip().lower() for x in os.environ.get(variavel, padrao).split(",") if x.strip()}
+
+
+def email_permitido(email: str) -> bool:
+    """Só entram e-mails do domínio da ARPE e os da lista avulsa (decisão do Leandro, 26/11).
+    DOMINIOS_PERMITIDOS e EMAILS_PERMITIDOS (separados por vírgula) trocam o padrão sem mexer no código.
+    O domínio tem de ser exato: "x@arpe.pe.gov.br.com" ou "x@sub.arpe.pe.gov.br" não entram."""
+    email = (email or "").strip().lower()
+    if email in _lista_env("EMAILS_PERMITIDOS", EMAILS_PERMITIDOS_PADRAO):
+        return True
+    return email.rpartition("@")[2] in _lista_env("DOMINIOS_PERMITIDOS", DOMINIOS_PERMITIDOS_PADRAO)
+
+
 def normalizar_email(email: str) -> str:
     email = (email or "").strip().lower()
     if not _EMAIL.match(email):
@@ -155,6 +202,8 @@ def criar_usuario(nome: str, email: str, senha: str, confirmar: str) -> dict:
     if len(nome) < 2:
         raise ValueError("Informe o nome.")
     email = normalizar_email(email)
+    if not email_permitido(email):
+        raise ValueError(_FORA_DA_LISTA)
     if len(senha) < 8:
         raise ValueError("A senha deve ter pelo menos 8 caracteres.")
     if senha != confirmar:
@@ -183,6 +232,8 @@ def autenticar(email: str, senha: str) -> dict | None:
     with _conn() as c:
         row = c.execute("SELECT * FROM usuarios WHERE email=?", (email,)).fetchone()
         perfis = _perfis_do_usuario(c, row["id"]) if row else []
+    if row and not email_permitido(email):
+        row = None  # conta de fora da lista: mesma resposta de "senha incorreta", sem dizer que a conta existe
     if row and conferir_senha(senha, row["senha_hash"]):
         return {"id": row["id"], "nome": row["nome"], "email": row["email"], "perfis": perfis}
     # gasta o mesmo tempo quando o e-mail não existe (evita enumerar contas)
@@ -215,5 +266,7 @@ def usuario_atual(cred: HTTPAuthorizationCredentials | None = Depends(_bearer)) 
         perfis = _perfis_do_usuario(c, uid) if row else []
     if not row:
         raise erro("Seu usuário não foi encontrado. Entre novamente ou peça um novo cadastro ao administrador.")
+    if not email_permitido(row["email"]):
+        raise erro(_FORA_DA_LISTA)  # conta antiga de fora da lista perde o acesso na hora, mesmo com token válido
     # O perfil vem do banco a cada requisição (não do token): tirar um perfil vale na hora.
     return {**dict(row), "perfis": perfis}

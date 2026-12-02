@@ -296,6 +296,11 @@ class DatabasePMPV:
             )
         """)
 
+        # PR digitado à mão (POST /pr/manual): origem "manual", motivo e quem gravou. PR automático deixa em branco.
+        self._garantir_coluna("pr_resultados", "origem", "TEXT DEFAULT ''")
+        self._garantir_coluna("pr_resultados", "motivo", "TEXT DEFAULT ''")
+        self._garantir_coluna("pr_resultados", "usuario_nome", "TEXT DEFAULT ''")
+
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS pv_resultados (
                 periodo          TEXT PRIMARY KEY,
@@ -389,6 +394,21 @@ class DatabasePMPV:
         for coluna, tipo in (("usuario_id", "INTEGER"), ("usuario_nome", "TEXT"), ("usuario_email", "TEXT"),
                              ("perfil", "TEXT"), ("acao", "TEXT"), ("motivo", "TEXT")):
             self._garantir_coluna("historico_alteracoes", coluna, tipo)
+        # Notas que só estavam na planilha na hora de gravar a Auditoria CGR e a decisão do analista:
+        # "incluida" (entrou no CGR, chega depois do período) ou "sem_a_nota" (gravado sem ela).
+        self.cursor.execute("""
+            CREATE TABLE IF NOT EXISTS auditoria_pendencias (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                periodo       TEXT NOT NULL,
+                empresa       TEXT NOT NULL,
+                numero        TEXT NOT NULL,
+                cgr_liquido   REAL DEFAULT 0,
+                decisao       TEXT NOT NULL,
+                motivo        TEXT DEFAULT '',
+                usuario_nome  TEXT,
+                data_hora     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         # Índices para consultas frequentes por período e empresa
         _indexes = [
             ("idx_historico_periodo",    "historico_alteracoes", "periodo"),
@@ -648,9 +668,12 @@ class DatabasePMPV:
             self._inserir_na_trilha(tabela, periodo, campo, ant, float(novo), origem)
 
     def _inserir_na_trilha(self, tabela: str, periodo: str, campo: str, antigo: float | None,
-                           novo: float | None, origem: str) -> None:
-        """Uma linha da trilha, com quem gravou quando a API identificou o usuário. Sem commit."""
-        ator = _ATOR_ALTERACAO.get() or {}
+                           novo: float | None, origem: str, motivo: str | None = None) -> None:
+        """Uma linha da trilha, com quem gravou quando a API identificou o usuário. Sem commit.
+        `motivo` (opcional) vale no lugar do motivo do ator: é a frase da própria anotação."""
+        ator = {**(_ATOR_ALTERACAO.get() or {})}
+        if motivo:
+            ator["motivo"] = motivo
         self.cursor.execute(
             "INSERT INTO historico_alteracoes (tabela, periodo, campo, valor_antigo, valor_novo, origem, "
             "usuario_id, usuario_nome, usuario_email, perfil, acao, motivo) "
@@ -1045,6 +1068,49 @@ class DatabasePMPV:
         self.conn.commit()
         return int(self.cursor.lastrowid)
 
+    def substituir_pendencias_auditoria(self, periodo: str, decisao: str | None, notas: List[Dict], motivo: str = "") -> None:
+        """Troca as pendências do mês pelas desta gravação (lista vazia = nenhuma pendência) e anota
+        cada uma na trilha (consolidacao, campo "nota_faltante", valor = CGR da nota). Faz o commit."""
+        periodo = self._normalizar_periodo(periodo)
+        variantes = self._variantes_periodo(periodo)
+        marcas = ", ".join("?" for _ in variantes)
+        self.cursor.execute(f"DELETE FROM auditoria_pendencias WHERE periodo IN ({marcas})", variantes)
+        nome = (_ATOR_ALTERACAO.get() or {}).get("nome")
+        for n in notas:
+            cgr = float(n.get("cgr_liquido") or 0.0)
+            self.cursor.execute(
+                "INSERT INTO auditoria_pendencias (periodo, empresa, numero, cgr_liquido, decisao, motivo, usuario_nome) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (periodo, n["empresa"], n["numero"], cgr, decisao, motivo, nome),
+            )
+            frase = (f"Nota {n['numero']} de {n['empresa']} incluída no CGR; chega depois do período, conferir e regularizar"
+                     if decisao == "incluida" else f"Gravado sem a nota {n['numero']} de {n['empresa']}, que está só na planilha")
+            self._inserir_na_trilha("consolidacao", periodo, "nota_faltante", None, cgr, "nota_faltante", frase)
+        self.conn.commit()
+
+    def remover_pendencias_auditoria(self, periodo: str, ids: List[int]) -> None:
+        """Apaga só as pendências indicadas (pelo id) do mês; as demais ficam. Faz o commit."""
+        variantes = self._variantes_periodo(self._normalizar_periodo(periodo))
+        if not ids or not variantes:
+            return
+        marcas_p = ", ".join("?" for _ in variantes)
+        marcas_i = ", ".join("?" for _ in ids)
+        self.cursor.execute(
+            f"DELETE FROM auditoria_pendencias WHERE periodo IN ({marcas_p}) AND id IN ({marcas_i})", (*variantes, *ids))
+        self.conn.commit()
+
+    def listar_pendencias_auditoria(self, periodo: str | None = None) -> List[Dict]:
+        """Pendências de nota faltante gravadas (todas, ou só as do mês)."""
+        if periodo:
+            variantes = self._variantes_periodo(periodo)
+            if not variantes:
+                return []
+            marcas = ", ".join("?" for _ in variantes)
+            self.cursor.execute(f"SELECT * FROM auditoria_pendencias WHERE periodo IN ({marcas}) ORDER BY id", variantes)
+        else:
+            self.cursor.execute("SELECT * FROM auditoria_pendencias ORDER BY periodo, id")
+        return [dict(r) for r in self.cursor.fetchall()]
+
     def remover_item_do_periodo(self, tabela: str, periodo: str, item_id: int) -> bool:
         """Apaga UMA nota gravada (pelo id) se ela é do período. True = apagou.
         Só as tabelas que guardam notas; o id sozinho não basta: precisa ser do mês pedido."""
@@ -1241,12 +1307,34 @@ class DatabasePMPV:
 
     def salvar_pr(self, periodo: str, scg: float, sr: float, vp: float, pr: float):
         periodo = self._normalizar_periodo(periodo)
-        self._registrar_alteracoes("pr_resultados", periodo, self._primeiro_por_periodo("pr_resultados", periodo),
-                                   {"scg": scg, "sr": sr, "vp": vp, "pr": pr})
+        antigo = self._primeiro_por_periodo("pr_resultados", periodo)
+        if antigo and (antigo.get("origem") or "") == "manual":
+            # O PR calculado substitui um PR digitado à mão: a trilha registra a troca mesmo com o valor igual.
+            ant = None if antigo.get("pr") is None else float(antigo["pr"])
+            self._inserir_na_trilha("pr_resultados", periodo, "pr", ant, float(pr), "substitui_manual",
+                                    f"PR calculado substituiu o PR informado à mão ({antigo.get('motivo') or 'sem motivo'})")
+            self._registrar_alteracoes("pr_resultados", periodo, antigo, {"scg": scg, "sr": sr, "vp": vp})
+        else:
+            self._registrar_alteracoes("pr_resultados", periodo, antigo, {"scg": scg, "sr": sr, "vp": vp, "pr": pr})
         self.cursor.execute("""
             INSERT OR REPLACE INTO pr_resultados (periodo, scg, sr, vp, pr, data_atualizacao)
             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         """, (periodo, scg, sr, vp, pr))
+        self.conn.commit()
+
+    def salvar_pr_manual(self, periodo: str, pr: float, motivo: str) -> None:
+        """Grava o PR DIGITADO pelo analista: origem "manual", motivo e quem gravou. SCG, SR e VP ficam em 0
+        (não houve apuração). Vai para a trilha com origem "manual" e o motivo. Quem chama já validou a entrada."""
+        periodo = self._normalizar_periodo(periodo)
+        antigo = self._primeiro_por_periodo("pr_resultados", periodo)
+        ant = None if (antigo or {}).get("pr") is None else float(antigo["pr"])
+        ator = ator_da_alteracao() or {}
+        if ant is None or abs(ant - float(pr)) > _TOLERANCIA_ALTERACAO:
+            self._inserir_na_trilha("pr_resultados", periodo, "pr", ant, float(pr), "manual", motivo)
+        self.cursor.execute("""
+            INSERT OR REPLACE INTO pr_resultados (periodo, scg, sr, vp, pr, data_atualizacao, origem, motivo, usuario_nome)
+            VALUES (?, 0, 0, 0, ?, CURRENT_TIMESTAMP, 'manual', ?, ?)
+        """, (periodo, pr, motivo, ator.get("nome") or ""))
         self.conn.commit()
 
     def buscar_pr(self, periodo: str) -> Dict:

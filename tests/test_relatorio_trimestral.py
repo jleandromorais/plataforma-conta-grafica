@@ -187,3 +187,45 @@ def test_api_devolve_docx(monkeypatch):
     assert r.status_code == 200
     assert "Relatorio_Trimestral_" in r.headers["content-disposition"]
     assert "Relatório Trimestral" in _texto(r.content)
+
+
+# ── Nota incluída à mão aparece no relatório (pedido do Leandro, 26/11) ──────
+
+def test_nota_incluida_a_mao_vai_para_a_primeira_pagina_e_para_o_resumo_com_quem_e_quando():
+    nota = {"tipo": "CT-e", "numero": "550499", "empresa": "TAG", "cgr_liquido": -481319.89,
+            "motivo": "Reincluída ao regravar o mês", "data_registro": "2026-11-26 15:50:00"}
+    p = _prova("Jul/2026", digitadas=[nota])
+    p["pendencias"] = [{"empresa": "TAG", "numero": "0550499", "cgr_liquido": -481319.89, "decisao": "incluida",
+                        "motivo": "x", "usuario_nome": "Leandro", "data_hora": "2026-11-27 01:30:00"}]
+    d = {"meses": MESES, "provas": [p, _prova("Ago/2026"), _prova("Set/2026")]}
+    [n] = rt.notas_fora_dos_arquivos(d)
+    assert (n["decisao"], n["quem"], n["quando"]) == ("incluida", "Leandro", "26/11/2026")  # UTC 01:30 = 26/11 em Recife
+    txt = _texto(rt.montar(d))
+    assert "Notas incluídas à mão neste trimestre" in txt
+    assert "Notas que não vieram nos arquivos" in txt and "Incluída à mão no CGR" in txt
+    assert "Reincluída ao regravar o mês · Leandro · 26/11/2026" in txt
+
+
+def test_nota_digitada_sem_decisao_registrada_usa_a_data_da_nota():
+    nota = {"tipo": "NF-e", "numero": "777", "empresa": "PETROBRAS", "cgr_liquido": 10.0, "motivo": "Fornecedor não mandou",
+            "data_registro": "2026-11-26 12:00:00"}
+    [n] = rt.notas_fora_dos_arquivos({"meses": MESES, "provas": [_prova("Jul/2026", digitadas=[nota])]})
+    assert (n["quem"], n["quando"]) == ("", "26/11/2026")
+
+
+def test_nota_que_ficou_fora_por_decisao_tambem_aparece():
+    p = _prova("Ago/2026")
+    p["pendencias"] = [{"empresa": "GALP", "numero": "123", "cgr_liquido": 500.0, "decisao": "sem_a_nota",
+                        "motivo": "Gravado sem a nota: ela está só na planilha", "usuario_nome": "Ana",
+                        "data_hora": "2026-11-20 10:00:00"}]
+    d = {"meses": MESES, "provas": [_prova("Jul/2026"), p, _prova("Set/2026")]}
+    [n] = rt.notas_fora_dos_arquivos(d)
+    assert n["decisao"] == "fora"
+    txt = _texto(rt.montar(d))
+    assert "Notas que ficaram fora do CGR" in txt and "Ficou fora do CGR" in txt and "GALP" in txt
+
+
+def test_sem_nota_fora_dos_arquivos_nao_mostra_a_secao():
+    d = {"meses": MESES, "provas": [_prova(m) for m in MESES]}
+    assert rt.notas_fora_dos_arquivos(d) == []
+    assert "Notas que não vieram nos arquivos" not in _texto(rt.montar(d))

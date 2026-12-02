@@ -89,7 +89,9 @@ REGRAS: dict[tuple[str, str], Regra] = {
     ("POST", "/api/sr/trimestre/salvar"): _APROVAR_SR,
     ("POST", "/api/pr/apurar"): _CALC,
     ("POST", "/api/pr/salvar"): _APROVAR_PR,
+    ("POST", "/api/pr/manual"): Regra("pr_manual", "informar o PR à mão", ESCOLHER),   # qualquer analista, com motivo
     ("DELETE", "/api/pr"): Regra("apagar_pr", "apagar o PR de um trimestre", APAGAR),
+    ("DELETE", "/api/pr/manual"): Regra("pr_manual", "voltar o PR digitado ao automático", ESCOLHER),
     ("POST", "/api/pv/periodos"): _GRAVAR,
     ("POST", "/api/pv/salvar"): _APROVAR_PV,
     ("POST", "/api/pv/trimestre/salvar"): _APROVAR_PV,
