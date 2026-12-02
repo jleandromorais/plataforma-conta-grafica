@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 
 from docx import Document
 from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
@@ -26,6 +27,8 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 from Src.infrastructure.exporters.nota_tecnica import brl as _brl, curto, mes_ano
+
+_LOGO_ARPE = Path(__file__).parent / "modelos" / "logo_arpe.png"
 
 
 def brl(v: float) -> str:
@@ -48,19 +51,20 @@ _ACAO_MODULO = {
 TOL = 1.0  # R$: abaixo disso é arredondamento
 
 _LARGURA = 16.6  # cm úteis da página A4 com margens de 2,2 cm
-# Cores que funcionam no Word claro E no modo escuro: títulos num azul médio (o azul-marinho sumia
-# no fundo preto), texto miúdo num cinza médio, e toda célula de tabela com fundo próprio.
-_AZUL = RGBColor(0x2E, 0x75, 0xB6)
-_AZUL_HEX = "1F3864"  # cabeçalho das tabelas (fundo fixo, texto branco)
-_CINZA_TEXTO = RGBColor(0x80, 0x80, 0x80)
-_TEXTO_CELULA = RGBColor(0x26, 0x26, 0x26)
-# tom → (fundo, cor do texto)
+# Cores institucionais Equilibrium ARPE que funcionam no Word claro E no modo escuro:
+# títulos em azul vivo legível sobre claro e escuro; cabeçalho de tabela em marinho ARPE com texto branco.
+_AZUL = RGBColor(0x1F, 0x5E, 0xB8)
+_AZUL_HEX = "102759"      # marinho oficial ARPE (cabeçalho das tabelas)
+_PRIMARIA_HEX = "0485F7"  # azul principal Equilibrium ARPE (filetes de destaque)
+_CINZA_TEXTO = RGBColor(0x64, 0x74, 0x8B)
+_TEXTO_CELULA = RGBColor(0x1E, 0x29, 0x3B)
+# tom → (fundo, cor do texto / acento)
 _TONS = {
-    "ok": ("E2F0D9", "375623"),
-    "erro": ("FBE4E4", "C00000"),
-    "atencao": ("FFF2CC", "7F6000"),
-    "neutro": ("F2F2F2", "595959"),
-    "info": ("DEEAF6", "1F3864"),
+    "ok": ("E8F5E9", "1B5E20"),
+    "erro": ("FDECEC", "B42318"),
+    "atencao": ("FEF7E0", "8A5300"),
+    "neutro": ("F1F5F9", "475569"),
+    "info": ("EBF3FC", "102759"),
 }
 
 
@@ -266,22 +270,24 @@ def _inserir_tblpr(tblPr, el, nome: str) -> None:
     tblPr.append(el)
 
 
-def _bordas(t, cor: str = "BFBFBF", esquerda: tuple[str, int] | None = None, sem: bool = False) -> None:
+def _bordas(t, cor: str = "D6DCE5", esquerda: tuple[str, int] | None = None, sem: bool = False,
+            so_horizontais: bool = False) -> None:
     b = OxmlElement("w:tblBorders")
     for lado in ("top", "left", "bottom", "right", "insideH", "insideV"):
         e = OxmlElement(f"w:{lado}")
         if lado == "left" and esquerda:
             e.set(qn("w:val"), "single"), e.set(qn("w:sz"), str(esquerda[1])), e.set(qn("w:color"), esquerda[0])
-        elif sem:
+        elif sem or (so_horizontais and lado in ("left", "right", "insideV")):
             e.set(qn("w:val"), "nil")
         else:
-            e.set(qn("w:val"), "single"), e.set(qn("w:sz"), "4"), e.set(qn("w:color"), cor)
+            sz = "6" if lado in ("top", "bottom") else "4"
+            e.set(qn("w:val"), "single"), e.set(qn("w:sz"), sz), e.set(qn("w:color"), cor)
         e.set(qn("w:space"), "0")
         b.append(e)
     _inserir_tblpr(t._tbl.tblPr, b, "tblBorders")
 
 
-def _margens(t, vert: int = 50, horiz: int = 100) -> None:
+def _margens(t, vert: int = 75, horiz: int = 115) -> None:
     mar = OxmlElement("w:tblCellMar")
     for lado, v in (("top", vert), ("left", horiz), ("bottom", vert), ("right", horiz)):
         e = OxmlElement(f"w:{lado}")
@@ -301,6 +307,21 @@ def _sombra(celula, cor: str) -> None:
         tcPr.append(shd)
 
 
+def _borda_celula(celula, lado: str, cor: str, sz: int = 18) -> None:
+    tcPr = celula._tc.get_or_add_tcPr()
+    tcBorders = tcPr.find(qn("w:tcBorders"))
+    if tcBorders is None:
+        tcBorders = OxmlElement("w:tcBorders")
+        tcPr.append(tcBorders)
+    el = OxmlElement(f"w:{lado}")
+    el.set(qn("w:val"), "single"), el.set(qn("w:sz"), str(sz)), el.set(qn("w:color"), cor), el.set(qn("w:space"), "0")
+    tcBorders.append(el)
+
+
+def _nao_quebrar_linha(linha) -> None:
+    linha._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+
+
 def _repetir_cabecalho(linha) -> None:
     h = OxmlElement("w:tblHeader")
     h.set(qn("w:val"), "true")
@@ -315,6 +336,7 @@ def _nova_tabela(doc, linhas: int, larguras: list[float]):
     for col, w in zip(t._tbl.tblGrid.gridCol_lst, larguras):
         col.w = Cm(w)
     for row in t.rows:
+        _nao_quebrar_linha(row)
         for c, w in zip(row.cells, larguras):
             c.width = Cm(w)
     return t
@@ -336,9 +358,9 @@ def _escrever(c, texto: str, *, tam: float = 9, negrito: bool = False, cor: RGBC
 def _tabela(doc, cabecalho: list[str], linhas: list[list], larguras: list[float], *,
             direita: set[int] = frozenset(), centro: set[int] = frozenset(),
             destaque: set[int] = frozenset()) -> None:
-    """Tabela com cabeçalho azul. Cada célula é texto ou (texto, tom) — o tom pinta a célula."""
+    """Tabela editorial com cabeçalho marinho ARPE e filetes horizontais suaves."""
     t = _nova_tabela(doc, 1 + len(linhas), larguras)
-    _bordas(t)
+    _bordas(t, so_horizontais=True)
     _margens(t)
     _repetir_cabecalho(t.rows[0])
     for i, linha in enumerate([cabecalho] + linhas):
@@ -360,7 +382,8 @@ def _tabela(doc, cabecalho: list[str], linhas: list[list], larguras: list[float]
                     _sombra(c, fundo)
                     negrito, cor = True, RGBColor.from_string(hexcor)
                 elif (i - 1) in destaque:
-                    _sombra(c, "D9E2F3")
+                    _sombra(c, "EBF3FC")
+                    _borda_celula(c, "top", _AZUL_HEX, 8)
                 else:
                     _sombra(c, "FFFFFF" if i % 2 else "F7F9FC")
                 _escrever(c, texto, negrito=negrito, cor=cor, alinha=alinha)
@@ -380,28 +403,30 @@ def _caixa(doc, titulo: str, linhas: list[str], tom: str) -> None:
     fundo, hexcor = _TONS[tom]
     t = _nova_tabela(doc, 1, [_LARGURA])
     _bordas(t, sem=True, esquerda=(hexcor, 36))
-    _margens(t, vert=110, horiz=180)
+    _margens(t, vert=120, horiz=190)
     c = t.cell(0, 0)
     _sombra(c, fundo)
     _escrever(c, titulo, tam=13, negrito=True, cor=RGBColor.from_string(hexcor))
     for linha in linhas:
-        p = _escrever(c, linha, tam=10, cor=RGBColor(0x26, 0x26, 0x26), novo=True)
+        p = _escrever(c, linha, tam=10, cor=_TEXTO_CELULA, novo=True)
         p.paragraph_format.space_before = Pt(3)
     _espaco(doc, 8)
 
 
 def _cartoes(doc, itens: list[tuple[str, str, str]]) -> None:
-    """Linha de cartões (valor grande + rótulo): [(valor, rótulo, tom)]."""
+    """Faixa editorial de KPIs: fundo limpo com filete superior na cor do tom."""
     larg = _LARGURA / len(itens)
     t = _nova_tabela(doc, 1, [larg] * len(itens))
     _bordas(t, cor="FFFFFF")
-    _margens(t, vert=90, horiz=80)
+    _margens(t, vert=105, horiz=90)
     for j, (valor, rotulo, tom) in enumerate(itens):
         fundo, hexcor = _TONS[tom]
         c = t.cell(0, j)
         _sombra(c, fundo)
+        _borda_celula(c, "top", hexcor, 18)
         _escrever(c, valor, tam=13, negrito=True, cor=RGBColor.from_string(hexcor), alinha=WD_ALIGN_PARAGRAPH.CENTER)
-        _escrever(c, rotulo, tam=8, cor=_CINZA_TEXTO, alinha=WD_ALIGN_PARAGRAPH.CENTER, novo=True)
+        p = _escrever(c, rotulo, tam=8, cor=_CINZA_TEXTO, alinha=WD_ALIGN_PARAGRAPH.CENTER, novo=True)
+        p.paragraph_format.space_before = Pt(2)
     _espaco(doc, 8)
 
 
@@ -417,21 +442,18 @@ def _par(doc, texto: str = "", negrito: bool = False, tamanho: float = 10.5, cor
 
 def _titulo(doc, texto: str, nivel: int = 1) -> None:
     h = doc.add_heading(texto, level=nivel)
-    h.paragraph_format.space_before = Pt(14 if nivel == 1 else 8)
+    h.paragraph_format.space_before = Pt(16 if nivel == 1 else 10)
     h.paragraph_format.space_after = Pt(6)
+    h.paragraph_format.keep_with_next = True
     for r in h.runs:
         r.font.color.rgb = _AZUL
         r.font.name = "Calibri"
-        r.font.size = Pt(15 if nivel == 1 else 12)
+        r.font.size = Pt(14.5 if nivel == 1 else 11.5)
 
 
-def _rodape(sec, texto: str) -> None:
-    p = sec.footer.paragraphs[0]
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p.add_run(f"{texto} · página ")
-    r.font.size, r.font.color.rgb = Pt(8), _CINZA_TEXTO
+def _campo_word(p, instr: str) -> None:
     fld = OxmlElement("w:fldSimple")
-    fld.set(qn("w:instr"), "PAGE")
+    fld.set(qn("w:instr"), instr)
     rr = OxmlElement("w:r")
     rpr = OxmlElement("w:rPr")
     sz = OxmlElement("w:sz")
@@ -443,6 +465,48 @@ def _rodape(sec, texto: str) -> None:
     rr.append(tx)
     fld.append(rr)
     p._p.append(fld)
+
+
+def _rodape(sec, texto: str) -> None:
+    p = sec.footer.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    r = p.add_run(f"Equilibrium ARPE · {texto} · página ")
+    r.font.size, r.font.color.rgb = Pt(8), _CINZA_TEXTO
+    _campo_word(p, "PAGE")
+    r2 = p.add_run(" de ")
+    r2.font.size, r2.font.color.rgb = Pt(8), _CINZA_TEXTO
+    _campo_word(p, "NUMPAGES")
+
+
+def _cabecalho_capa(doc, periodo_extenso: str) -> None:
+    """Topo institucional da 1ª página: faixa tricolor da ARPE, logo (se disponível) e título limpo."""
+    faixa = _nova_tabela(doc, 1, [_LARGURA / 3] * 3)
+    _bordas(faixa, sem=True)
+    _margens(faixa, vert=12, horiz=0)
+    for j, cor in enumerate(("FDCA00", "E6001D", "41E000")):
+        c = faixa.cell(0, j)
+        _sombra(c, cor)
+        _escrever(c, "", tam=1)
+
+    topo = _nova_tabela(doc, 1, [_LARGURA - 3.6, 3.6] if _LOGO_ARPE.exists() else [_LARGURA])
+    _bordas(topo, sem=True)
+    _margens(topo, vert=80, horiz=0)
+    c0 = topo.cell(0, 0)
+    c0.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    _escrever(c0, "Equilibrium ARPE · Conta Gráfica do Gás Natural", tam=9, negrito=True, cor=_AZUL)
+    p_tit = _escrever(c0, "Relatório Trimestral da Conta Gráfica", tam=20, negrito=True, cor=_AZUL, novo=True)
+    p_tit.paragraph_format.space_before = Pt(2)
+    p_sub = _escrever(c0, f"Trimestre {periodo_extenso}", tam=12, cor=_CINZA_TEXTO, novo=True)
+    p_sub.paragraph_format.space_before = Pt(2)
+    if _LOGO_ARPE.exists():
+        c1 = topo.cell(0, 1)
+        c1.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+        p_img = c1.paragraphs[0]
+        p_img.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p_img.paragraph_format.space_after = Pt(0)
+        p_img.add_run().add_picture(str(_LOGO_ARPE), width=Cm(3.0))
+    _par(doc, f"Gerado pelo sistema em {datetime.now():%d/%m/%Y às %H:%M}, a partir das provas reais de cada mês. "
+              "Nada foi gravado ao gerar este relatório.", tamanho=8.5, cor=_CINZA_TEXTO)
 
 
 def _v(valor) -> str:

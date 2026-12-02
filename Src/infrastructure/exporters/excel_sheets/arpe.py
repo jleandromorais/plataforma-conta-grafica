@@ -12,13 +12,14 @@ from typing import Any
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-AZUL = "1F4E78"      # título e cabeçalhos
-AZUL_CLARO = "DDEBF7"  # linha de resultado (ex.: SCG, SR com SELIC)
-CINZA = "F2F2F2"     # linha alternada
-AMARELO = "FFF2CC"   # totais
-BORDA = "BFBFBF"
-TEXTO = "1F1F1F"
-TEXTO_SUAVE = "595959"
+AZUL = "102759"         # marinho oficial ARPE (título e cabeçalhos)
+AZUL_ACENTO = "0485F7"  # azul principal Equilibrium ARPE (guias de resultado)
+AZUL_CLARO = "EBF3FC"   # linha de resultado (ex.: SCG, SR com SELIC)
+CINZA = "F7F9FC"        # linha alternada suave
+AMARELO = "FFF8E1"      # totais
+BORDA = "D0D7DE"
+TEXTO = "1E293B"
+TEXTO_SUAVE = "596577"
 
 BRL = 'R$ #,##0.00;[Red]-R$ #,##0.00'
 TARIFA = '0.0000;[Red]-0.0000'
@@ -153,10 +154,12 @@ def aplicar_tema(ws) -> None:
         dim = ws.column_dimensions[get_column_letter(col)]
         if (dim.width or 8.43) < w:
             dim.width = min(w, 60)
-    ws.page_setup.orientation = "landscape"
-    ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 0
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    for r in range(1, ws.max_row + 1):
+        if ws.row_dimensions[r].height is None:
+            ws.row_dimensions[r].height = 19
+    if not ws.sheet_properties.tabColor:
+        ws.sheet_properties.tabColor = AZUL
+    configurar_impressao(ws)
 
 
 def _largura(c) -> float:

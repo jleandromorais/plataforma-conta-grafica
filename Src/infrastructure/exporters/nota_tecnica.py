@@ -15,7 +15,7 @@ from io import BytesIO
 from pathlib import Path
 
 from docx import Document
-from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_COLOR_INDEX
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -95,6 +95,7 @@ def trimestre_pr_do_mes(periodo: str) -> list[str]:
 
 def _titulo(doc, texto: str, nivel: int):
     p = doc.add_paragraph(texto, style="Heading 1")
+    p.paragraph_format.keep_with_next = True
     num = OxmlElement("w:numPr")
     for tag, val in (("w:ilvl", str(nivel)), ("w:numId", _NUM_TITULOS)):
         el = OxmlElement(tag)
@@ -134,6 +135,7 @@ def _citacao(doc, *linhas):
 def _legenda(doc, texto: str):
     p = doc.add_paragraph(texto, style="Caption")
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.keep_with_next = True
 
 
 def _sombra(celula, cor: str):
@@ -143,6 +145,25 @@ def _sombra(celula, cor: str):
     shd.set(qn("w:color"), "auto")
     shd.set(qn("w:fill"), cor)
     tc.append(shd)
+
+
+def _margens_tabela(t, vert: int = 55, horiz: int = 90):
+    mar = OxmlElement("w:tblCellMar")
+    for lado, v in (("top", vert), ("left", horiz), ("bottom", vert), ("right", horiz)):
+        el = OxmlElement(f"w:{lado}")
+        el.set(qn("w:w"), str(v))
+        el.set(qn("w:type"), "dxa")
+        mar.append(el)
+    t._tbl.tblPr.append(mar)
+
+
+def _tr_opcoes(row, *, cabecalho: bool = False):
+    trPr = row._tr.get_or_add_trPr()
+    trPr.append(OxmlElement("w:cantSplit"))
+    if cabecalho:
+        h = OxmlElement("w:tblHeader")
+        h.set(qn("w:val"), "true")
+        trPr.append(h)
 
 
 def _tabela(doc, cabecalho: list[str], linhas: list[list[str]], destaque: set[int] = frozenset(), larguras=None,
@@ -156,10 +177,13 @@ def _tabela(doc, cabecalho: list[str], linhas: list[list[str]], destaque: set[in
     t.style = "Table Grid"
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
     t.autofit = False
+    _margens_tabela(t)
     if larguras:
         # Layout fixo (autofit=False): o Word segue a grade e a 1ª linha.
         for col, w in zip(t._tbl.tblGrid.gridCol_lst, larguras):
             col.w = Cm(w)
+    for idx_r, row in enumerate(t.rows):
+        _tr_opcoes(row, cabecalho=idx_r <= topo)
     cobertas = set()
     if grupos:
         j = 0
@@ -170,9 +194,11 @@ def _tabela(doc, cabecalho: list[str], linhas: list[list[str]], destaque: set[in
             if larguras:
                 c.width = Cm(sum(larguras[j:j + span]))
             c.text = ""
+            c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
             run = c.paragraphs[0].add_run(texto)
             run.font.size, run.bold = Pt(fonte), True
             c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+            c.paragraphs[0].paragraph_format.space_after = Pt(0)
             _sombra(c, _CINZA)
             j += span
     for i, linha in enumerate([cabecalho] + linhas, start=topo):
@@ -182,6 +208,7 @@ def _tabela(doc, cabecalho: list[str], linhas: list[list[str]], destaque: set[in
                 continue
             c = t.cell(i, j)
             c.text = ""
+            c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
             p = c.paragraphs[0]
             p.alignment = (WD_ALIGN_PARAGRAPH.CENTER if i <= topo or j == 1
                            else WD_ALIGN_PARAGRAPH.LEFT if j == 0 else WD_ALIGN_PARAGRAPH.RIGHT)
