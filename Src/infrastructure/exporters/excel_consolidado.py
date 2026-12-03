@@ -8,6 +8,7 @@ Gera um único arquivo .xlsx com todas as etapas do processo:
 """
 from __future__ import annotations
 
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
@@ -429,18 +430,30 @@ class ExcelConsolidado:
     def _sheets_resultado_nt(wb, db: DatabasePMPV, meses: list[str]) -> None:
         """SCG, SR, PR e PV do trimestre civil `meses`, como os Quadros da NT.
         O PR/PV são os do trimestre do PR que este trimestre alimenta
-        (Jan–Mar → Mai–Jul)."""
-        from Src.Services.tarifa.servicos_pr import ServicosPR
+        (Jan–Mar → Mai–Jul). Se `meses` for um trimestre do ciclo (Fev–Abr, Mai–Jul,
+        Ago–Out, Nov–Jan), mostra o PR/PV desse ciclo e o SCG/SR do civil que o alimenta
+        (Mai–Jul → Jan–Mar): o Excel do PV em vigor naquele ciclo."""
+        from Src.Services.tarifa.servicos_pr import ServicosPR, meses_apurados_do_pr
         from Src.Services.tarifa.servicos_pv import ServicosPV
+
+        primeiro_mes = meses[0].split("/")[0]
+        if primeiro_mes in {ms[0] for _, ms in TRIMESTRES_FISCAIS_ABREVS}:
+            meses_pr, meses = list(meses), meses_apurados_do_pr(meses)
+        elif primeiro_mes in {ms[0] for ms in TRIMESTRES_CIVIS.values()}:
+            ultimo, ano = meses[-1].split("/")
+            base = int(ano) * 12 + _ABREVS.index(ultimo) + 2
+            meses_pr = [f"{_ABREVS[(base + k) % 12]}/{(base + k) // 12}" for k in range(3)]
+        else:
+            # Nem civil nem do ciclo: SR e PR só existem para trimestres completos, então não adivinha.
+            logging.getLogger(__name__).warning(
+                "Excel Final: %s–%s não é um trimestre civil nem do ciclo; abas SCG, SR, PR, PV e "
+                "Conferência não geradas.", meses[0], meses[-1])
+            return
+        label_pr = next(lb for lb, ms in TRIMESTRES_FISCAIS_ABREVS if ms[0] == meses_pr[0].split("/")[0])
 
         scg = [{"periodo": m, **(db.buscar_consolidacao(m) or {})} for m in meses]
         sr = db.buscar_sr_trimestre(f"{meses[0]}_{meses[-1]}") or []
         selic = {r["mes"]: float(r.get("selic_mensal") or 0.0) for r in sr}
-
-        ultimo, ano = meses[-1].split("/")
-        base = int(ano) * 12 + _ABREVS.index(ultimo) + 2
-        meses_pr = [f"{_ABREVS[(base + k) % 12]}/{(base + k) // 12}" for k in range(3)]
-        label_pr = next(lb for lb, ms in TRIMESTRES_FISCAIS_ABREVS if ms[0] == meses_pr[0].split("/")[0])
 
         servico_pr = ServicosPR()
         try:
