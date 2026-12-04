@@ -200,3 +200,46 @@ def test_pr_calculado_por_cima_do_manual_fica_na_trilha(banco):
         db.salvar_pr(CHAVE, 1.0, 2.0, 3.0, -0.0321)  # mesmo valor: a troca de origem ainda é registrada
         trilha = [t for t in db.listar_alteracoes(CHAVE) if t["campo"] == "pr"]
     assert trilha[0]["origem"] == "substitui_manual" and MOTIVO in trilha[0]["motivo"]
+
+
+# ── Digitar o PR por cima de um PR calculado já gravado (aba SR) ─────────────
+
+def test_pr_manual_substitui_o_calculado_gravado_e_a_trilha_guarda_o_anterior(client):
+    with DatabasePMPV() as db:
+        db.salvar_pr(CHAVE, 1.0, 2.0, 3.0, 0.5)
+    assert _manual(client).status_code == 200
+    linha = _linha_pr()
+    assert linha["pr"] == pytest.approx(-0.0321) and linha["origem"] == "manual"
+    with DatabasePMPV() as db:
+        mais_nova = [t for t in db.listar_alteracoes(CHAVE) if t["campo"] == "pr"][0]
+    assert mais_nova["valor_antigo"] == pytest.approx(0.5) and mais_nova["origem"] == "manual"
+    sr = {l["mes"]: l for l in SRUseCases().carregar_vp_vf_pr(0, MESES_SR)}
+    assert sr["Abr/2026"]["pr_origem"] == "manual" and sr["Abr/2026"]["pr"] == pytest.approx(-0.0321)
+
+
+def test_voltar_ao_automatico_nao_restaura_o_calculado_substituido(client):
+    with DatabasePMPV() as db:
+        db.salvar_pr(CHAVE, 1.0, 2.0, 3.0, 0.5)
+    _manual(client)
+    r = client.delete("/api/pr/manual", params={"periodo": CHAVE, "aplicar": True, "motivo": "voltar ao automático"})
+    assert r.status_code == 200
+    assert _linha_pr() is None   # fica sem PR gravado até o analista aprovar o calculado de novo
+
+
+def test_digitar_os_prs_das_duas_chaves_libera_o_sr_do_painel(client, monkeypatch):
+    """Caso do Painel em Out–Dez/2025: PR só estimado trava o SR; digitados Ago–Out e Nov–Jan, destrava."""
+    from Src.Services.tarifa import servicos_selic
+    monkeypatch.setattr(servicos_selic, "selic_do_trimestre", lambda meses, buscar=None: {
+        "disponivel": True, "valores": {m: 2.0 for m in meses}, "fecha_em": "2025-12-31", "fonte": "teste"})
+    meses = ["Out/2025", "Nov/2025", "Dez/2025"]
+    with DatabasePMPV() as db:
+        for m in meses:
+            db.salvar_vp_periodo(m, 1_000_000.0)
+            db.salvar_cgf_resumo(m, 900_000.0, 0.0, 0.0, 0.0, 900_000.0)
+    corpo = {"labels_meses": meses}
+    assert client.post("/api/sr/trimestre/proposta", json=corpo).json()["pode_gravar"] is False
+    for chave in ("Ago - Out/2025", "Nov - Jan/2026"):
+        assert _manual(client, periodo=chave).status_code == 200
+    p = client.post("/api/sr/trimestre/proposta", json=corpo).json()
+    assert p["pode_gravar"] is True, p["bloqueios"]
+    assert [l["pr_origem"] for l in p["linhas"]] == ["manual"] * 3
