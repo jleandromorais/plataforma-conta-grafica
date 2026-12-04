@@ -39,7 +39,7 @@ CATALOGO: list[dict] = [
                      "o orçado × contratado da RTO e a qualidade dos dados.",
         "tecnologias": ["Power BI", "DAX", "Power Query"],
         "data": "Nov/2026",
-        "arquivo": "Painel_Copergas.zip",
+        "arquivo": "Painel_Copergas.pbix",
     },
     {
         "id": "tarifa-social-pe",
