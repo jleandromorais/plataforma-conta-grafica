@@ -1,144 +1,150 @@
-# Arquitetura — Plataforma Conta Gráfica ARPE (back-end)
+# Arquitetura: Plataforma Conta Gráfica ARPE (back-end)
 
-Este documento descreve como o código de `Src/` está organizado e as regras que o mantêm assim.
-Leia antes de criar um módulo novo. Atualizado em 13/11/2026.
+Este documento diz **como o código de `Src/` deve ser organizado** e **onde ele ainda não está assim**.
+Leia antes de criar um módulo novo. Atualizado em 09/12/2026.
 
-## Visão geral: Clean Architecture
+A meta é **Clean Architecture**. Ela vale para o código novo desde já e é cobrada por um teste
+(`tests/test_arquitetura.py`). O código antigo converge aos poucos, e a lista do que falta está em
+"Dívida medida" (mais abaixo).
 
-O sistema segue **Clean Architecture** (também chamada hexagonal, ou *ports & adapters*).
-A regra de ouro é a **inversão de dependência**: as contas (o núcleo) não dependem de detalhes
-externos, como banco, tela, arquivos ou HTTP. Quem depende de quem:
+> O app desktop (customtkinter) foi removido do repositório (commit `6c16160`). Hoje o back é só a API
+> web (FastAPI), publicada no Railway, usada pelo site (`Front_end`, na Vercel).
+
+## A regra que organiza tudo
+
+**As dependências apontam sempre para dentro.** O miolo (as contas e as regras) não conhece banco,
+arquivo, OCR nem HTTP. Quem conhece esses detalhes são as camadas de fora, e elas é que dependem do miolo.
 
 ```
-   Views (desktop)                         API (site)
-   Src/Views/tela_*.py                     Src/api/ (routers, schemas)
-   customtkinter                           FastAPI, usada pelo Front_end
-          │                                     │
-          └─────────────── chamam ──────────────┘
-                              │
-          ┌───────────────────▼────────────────────┐
-          │   Use Cases + Services (aplicação)      │  fluxos e FÓRMULAS
-          │   Src/application/use_cases/            │
-          │   Src/Services/<etapa>/servicos_*.py    │
-          │   Src/Services/comparacao/              │
-          └───────────────────┬────────────────────┘
-                              │ dependem só do contrato (Protocol)
-          ┌───────────────────▼────────────────────┐
-          │   Ports (domínio): contratos            │
-          │   Src/domain/ports/repositories.py      │
-          └───────────────────▲────────────────────┘
-                              │ implementam
-          ┌───────────────────┴────────────────────┐
-          │   Infraestrutura (adaptadores)          │
-          │   repositories/ (SQLite) · exporters/   │
-          │   (Excel, Word) · ocr/ (PDF)            │
-          └───────────────────┬────────────────────┘
-                              │ usa
-          ┌───────────────────▼────────────────────┐
-          │   DatabasePMPV: acesso ao SQLite        │
-          │   Src/Database/database.py              │
-          └────────────────────────────────────────┘
+        ┌──────────────────────────────────────────────────────────┐
+        │  ENTRADA          Src/api/                               │
+        │  routers + schemas Pydantic: só traduzem HTTP            │
+        └───────────────────────────┬──────────────────────────────┘
+                                    │ chama
+        ┌───────────────────────────▼──────────────────────────────┐
+        │  APLICAÇÃO        Src/application/use_cases/             │
+        │                   Src/Services/<etapa>/                  │
+        │  fluxos (carregar, calcular, gravar) e as FÓRMULAS       │
+        └───────────────────────────┬──────────────────────────────┘
+                                    │ depende só de contratos
+        ┌───────────────────────────▼──────────────────────────────┐
+        │  DOMÍNIO          Src/domain/                            │
+        │  portas (Protocol) e, com o tempo, entidades e regras    │
+        │  puras. Não importa nada de fora.                        │
+        └───────────────────────────▲──────────────────────────────┘
+                                    │ implementa
+        ┌───────────────────────────┴──────────────────────────────┐
+        │  INFRAESTRUTURA   Src/infrastructure/ + Src/Database/    │
+        │  SQLite, Excel, Word, OCR de PDF                         │
+        └──────────────────────────────────────────────────────────┘
 ```
 
-As duas portas de entrada (o desktop e a API do site) usam **as mesmas** contas. É isso que
-garante que o site, o `.exe` e o `pipeline.py` deem o mesmo resultado.
+Quem pode importar quem (o teste confere):
 
-## Camadas e pastas
+| A camada | pode importar | NÃO pode importar |
+|---|---|---|
+| `domain` | nada de `Src` nem biblioteca de fora | tudo |
+| `application` e `Services` | `domain`, `common` | `api`, FastAPI, `Database`, SQL, Excel, Word, OCR |
+| `infrastructure` e `Database` | `domain`, `common` (e as bibliotecas) | `api` |
+| `api` | `application`, `Services`, `domain`, `common` | `Database`, SQL, `infrastructure` |
+
+`Src/common/` é transversal: utilitários sem regra de negócio, que qualquer camada pode usar.
+
+## Pastas de `Src/` (como está hoje)
 
 | Pasta | Camada | O que tem |
 |---|---|---|
-| `Src/api/` | Entrada (web) | `main.py` (app FastAPI), `routers/` (uma rota por módulo: pmpv, auditoria, cgf, ret, conciliacao, rpv, scg, sr, pr, pv, dashboard, relatorio_trimestral, nota_tecnica, excel_final, periodos, config, auth), `schemas/` (Pydantic, o formato de entrada e saída), `auth.py`, `deps.py`, `errors.py`, `erros_ciclo.py` (campo `erros` do Painel do Ciclo), `uploads.py`, `serve.py` (sobe o servidor) |
-| `Src/Views/` | Entrada (desktop) | Telas customtkinter (`tela_*.py`, `dashboard_resumo.py`). Não devem ter regra de negócio nem SQL |
-| `Src/main_dashboard.py` | Entrada (desktop) | Janela principal do app desktop |
-| `Src/application/use_cases/` | Aplicação | Fluxos de várias etapas: `pmpv_use_cases.py`, `sr_use_cases.py` (carregar e propor o SR do trimestre), `dashboard_use_cases.py` |
-| `Src/Services/tarifa/` | Aplicação | **Fórmulas da tarifa** (trimestres Nov–Jan, Fev–Abr…): `servicos_pmpv`, `servicos_pr`, `servicos_pr_automatico` (regrava PR e PV quando um módulo é salvo), `servicos_pv`, `servicos_margem`, `servicos_selic` |
-| `Src/Services/auditoria/` | Aplicação | CGR: `servicos_auditoria` (regras fiscais de NF-e/CT-e), `servicos_auditoria_lote` (pasta inteira), `supridores` (cadastro e identificação dos supridores) |
-| `Src/Services/cgf/` | Aplicação | `servicos_cgf`: volume faturado e CGF em R$ |
-| `Src/Services/ret/` | Aplicação | `servicos_ret`, `servicos_ret_lote`: encargos de transporte |
-| `Src/Services/rp/` | Aplicação | `servicos_concilia`, `servicos_concilia_lote`: RP (receitas e despesas de penalidade) |
-| `Src/Services/apuracao/` | Aplicação | **Fórmulas da apuração** (trimestres civis): `servicos_rpv`, `servicos_scg`, `servicos_sr`, `servicos_consolidacao`, `servicos_periodos` |
-| `Src/Services/comparacao/` | Aplicação | Comparadores da Auditoria com as planilhas oficiais (NT, modelo Alexandre, Apuração de Custos), `comparacao_registro.py` (escolhe o comparador pelo modelo da planilha), `diferencas_auditoria.py` e `explicador_diferencas.py` (onde e por que difere) |
-| `Src/domain/ports/` | Domínio | Contratos (`Protocol`): `ConsolidacaoRepository`, `PMPVRepository`, `SRRepository`, `PRRepository` |
-| `Src/infrastructure/repositories/` | Infraestrutura | `sqlite_repositories.py`: os contratos implementados sobre o SQLite |
-| `Src/infrastructure/exporters/` | Infraestrutura | Arquivos gerados: Excel de cada módulo (`excel_auditoria.py`, `excel_concilia.py`, `excel_ret.py`), Excel Final (`excel_consolidado.py`, `excel_sheets/`, `excel_styles.py`), PMPV (`excel_handler_pmpv.py`), Nota Técnica em Word (`nota_tecnica.py`, `modelos/`), relatório do trimestre em Word (`relatorio_trimestral.py`) |
-| `Src/infrastructure/ocr/` | Infraestrutura | Leitura de PDF: `ocr_pdf.py` (Tesseract) e `gemini_pdf.py` |
-| `Src/Database/` | Infraestrutura | `database.py`: `DatabasePMPV`, o acesso de baixo nível ao SQLite |
-| `Src/common/` | Transversal | Utilitários sem regra de negócio: `periodos.py` (normalização de "Out/2025", trimestres), `precisao.py` (arredondamento), `formatting.py`, `duplicatas.py`, `excel_salvar.py`, `app_paths.py`, `excel_final_destino.py` |
-| `Src/config/` | Transversal | `logging_config.py` e `ui_theme.py` (tema do desktop) |
-| `Src/assets/` | — | Ícones e splash do `.exe` |
+| `api/` | Entrada | `main.py` (app, CORS, login em todas as rotas), `routers/` (uma rota por módulo), `schemas/` (Pydantic), `auth.py`, `perfis.py`, `deps.py`, `errors.py`, `erros_ciclo.py`, `uploads.py`, `limite_tentativas.py`, `dashboard_extra.py`, `serve.py` (sobe o servidor e prepara o banco) |
+| `application/use_cases/` | Aplicação | Fluxos de várias etapas: `pmpv_use_cases.py`, `sr_use_cases.py`, `dashboard_use_cases.py` |
+| `Services/tarifa/` | Aplicação | **Fórmulas da tarifa** (trimestres Nov–Jan, Fev–Abr…): PMPV, PR, PV, margem, SELIC, cascata, ciclo, tarifa média |
+| `Services/apuracao/` | Aplicação | **Fórmulas da apuração** (trimestres civis): RPV, SCG, SR, consolidação, períodos, trilha |
+| `Services/auditoria/`, `cgf/`, `ret/`, `rp/` | Aplicação | CGR, CGF, RET e RP, cada um com a versão "lote" (pasta inteira) usada pela API |
+| `Services/comparacao/` | Aplicação | Comparadores da Auditoria com as planilhas oficiais |
+| `domain/ports/` | Domínio | Contratos (`Protocol`): hoje só `ConsolidacaoRepository`, `PMPVRepository`, `SRRepository`, `PRRepository` |
+| `infrastructure/repositories/` | Infraestrutura | `sqlite_repositories.py`: os contratos implementados sobre o SQLite |
+| `infrastructure/exporters/` | Infraestrutura | Excel de cada módulo, Excel Final (`excel_sheets/`), Nota Técnica e relatório do trimestre em Word |
+| `infrastructure/ocr/` | Infraestrutura | Leitura de PDF (`ocr_pdf.py`) |
+| `Database/` | Infraestrutura | `database.py`: `DatabasePMPV`, o acesso de baixo nível ao SQLite |
+| `common/` | Transversal | `periodos.py`, `precisao.py`, `formatting.py`, `duplicatas.py`, `excel_salvar.py`, `app_paths.py`, `excel_final_destino.py` |
 
-Fora de `Src/`, na raiz: `main.py` (abre o desktop), `start.py`, `pipeline.py` + `notificador.py` +
-`instalar_agendamento.py` (automação pelo Agendador do Windows), `Dockerfile` (API no Railway).
-Esses ficam na raiz de propósito: o agendamento e o `.exe` apontam para eles ali.
+Na raiz: `start.py`, `pipeline.py` + `notificador.py` + `instalar_agendamento.py` (automação pelo Agendador do
+Windows), `Dockerfile` (API no Railway). O antigo `backend/` (Airflow + Postgres) está em `_arquivado/`, porque
+tinha cópia paralela das contas, que divergiu da oficial.
 
-## Regra obrigatória para NOVOS módulos
+## Regras para código novo
 
-**Todo módulo que acessa dados deve passar por um repositório.** Nenhum Service, View ou rota
-deve criar `DatabasePMPV()` direto. Em vez disso:
-
-1. Defina um `Protocol` em `Src/domain/ports/repositories.py` com os métodos que o módulo precisa.
-2. Implemente esse Protocol em `Src/infrastructure/repositories/sqlite_repositories.py`.
-3. No Service ou Use Case, receba o repositório por injeção:
+1. **Service ou caso de uso não abre o banco.** Em vez de `DatabasePMPV()`, defina um `Protocol` em
+   `Src/domain/ports/repositories.py`, implemente em `infrastructure/repositories/` e receba por injeção:
    ```python
    def __init__(self, repo: MeuRepository | None = None):
        self._repo = repo or SqliteMeuRepository()
    ```
-4. Teste com um mock ou fake do Protocol, sem tocar no banco real.
-
-Rotas novas da API seguem o mesmo caminho: `router → schema Pydantic → Use Case/Service → repositório`
-(contrato em `docs/SPEC_BACKEND_FASTAPI.md`). A rota não faz conta: só traduz HTTP para chamada de Service.
-
-Arquivos gerados (Excel, Word, PDF) vão em `infrastructure/exporters/`, não em `Services/`.
-Service novo entra na pasta da etapa a que pertence (`tarifa/`, `auditoria/`, `cgf/`, `ret/`, `rp/`,
-`apuracao/`, `comparacao/`); não deixe arquivo solto na raiz de `Services/`.
+   O teste usa um fake do `Protocol`, sem tocar no banco real.
+2. **A rota não faz conta nem SQL.** Fluxo: `router → schema Pydantic → caso de uso/Service → repositório`.
+   Ela só traduz HTTP para uma chamada (contrato em `docs/SPEC_BACKEND_FASTAPI.md`).
+3. **Arquivo gerado** (Excel, Word, PDF) vai em `infrastructure/exporters/`, não em `Services/`. O Service
+   devolve os dados, e o exporter desenha o arquivo.
+4. **Service novo entra na pasta da etapa dele** (`tarifa/`, `apuracao/`, `auditoria/`, `cgf/`, `ret/`, `rp/`,
+   `comparacao/`). Não deixe arquivo solto na raiz de `Services/`.
+5. **Conta pura é função pura**: recebe números, devolve números, sem ler banco nem arquivo. É o que dá para
+   testar sem preparar nada, e o ideal é que ela vá morar no `domain/` com o tempo.
 
 ## Fonte única de verdade (cálculos)
 
-**Toda regra de cálculo da conta gráfica vive em `Src/Services/`.** É a única fonte oficial, usada
-pela API (site), pelo desktop (Views) e pela automação (`pipeline.py`). Nenhum outro módulo deve
-reimplementar a fórmula de CGR, CGF, RET, RP, RPV, SCG, SR, PR, PV ou PMPV. Se precisar do cálculo
-em outro lugar, importe o Service.
-
-O antigo `backend/` (Airflow + Postgres) foi **arquivado** em `_arquivado/backend/` porque tinha uma
-cópia paralela das contas que já havia divergido da oficial (detalhes em `_arquivado/README.md`).
-Scripts de depuração antigos estão em `_arquivado/scripts_debug/`.
+**Toda regra de cálculo da conta gráfica vive em `Src/Services/`.** Nenhum outro módulo reimplementa a fórmula
+de CGR, CGF, RET, RP, RPV, SCG, SR, PR, PV ou PMPV. Se precisar do cálculo em outro lugar, importe o Service.
+O front não calcula: mostra o que a API devolve.
 
 ## Padrões transversais
 
-- **Logging**: `Src/config/logging_config.py` (arquivo `logs/app.log` rotativo). Em blocos
-  `except`, use `logger.exception(...)`, nunca `print`.
-- **Tema do desktop**: `Src/config/ui_theme.py` centraliza cores, tipografia e espaçamento.
-- **Banco**: `DatabasePMPV` é um context manager (`with DatabasePMPV() as db:`), usa WAL e tem
-  `backup()`. Nomes de tabela em SQL são validados por allow-list. Local: `pmpv_data.db` na raiz;
-  no Railway: volume `/data` (variável `PLATAFORMA_DB`); banco inicial em `seed/`.
-- **Períodos**: sempre normalizados por `Src/common/periodos.py` ("Out/2025"). Há dois calendários:
-  trimestres da tarifa (Nov–Jan, Fev–Abr, Mai–Jul, Ago–Out) para PMPV, PR e PV, e trimestres civis
-  (Jan–Mar…) para SCG e SR.
+- **Logging**: em blocos `except`, use `logger.exception(...)`, nunca `print`.
+- **Banco**: `DatabasePMPV` é um context manager (`with DatabasePMPV() as db:`), usa WAL e tem `backup()`.
+  Nomes de tabela em SQL são validados por allow-list. Local: `pmpv_data.db` na raiz; no Railway: volume `/data`
+  (variável `PLATAFORMA_DB`); banco inicial em `seed/`.
+- **Períodos**: sempre normalizados por `Src/common/periodos.py` ("Out/2025"). Há dois calendários: trimestres da
+  tarifa (Nov–Jan, Fev–Abr, Mai–Jul, Ago–Out) para PMPV, PR e PV, e trimestres civis (Jan–Mar…) para SCG e SR.
+- **Erros**: Service levanta `ValueError` (entrada inválida, vira 422) ou `LookupError` (não achou, vira 404), com
+  mensagem em português que diz o que fazer. A API traduz em `errors.py`.
 
-## Dívida técnica conhecida (13/11/2026)
+## Dívida medida (09/12/2026)
 
-A estrutura de pastas segue a arquitetura, mas **parte das dependências ainda atravessa camadas**.
-Estes arquivos criam `DatabasePMPV()` direto, contra a regra acima (entre parênteses, quantas vezes):
+O teste `tests/test_arquitetura.py` guarda estas listas. Arquivo novo que quebre a regra **falha o teste**, e
+arquivo que deixa de quebrar **também falha, até sair da lista**: a dívida só encolhe.
 
-| Camada | Arquivos |
-|---|---|
-| Services | `servicos_auditoria_lote.py` (6), `servicos_concilia_lote.py` (5), `servicos_ret_lote.py` (4), `servicos_cgf.py` (3), `servicos_scg.py` (2), `servicos_margem.py` (2), `servicos_pmpv.py` (1), `servicos_periodos.py` (1) |
-| Views (desktop) | `tela_sr.py` (5), `tela_auditoria.py` (2), `tela_concilia.py` (2), `tela_ret.py` (2), `tela_cgf.py` (1), `tela_pr.py` (1), `tela_scg.py` (1), `dashboard_resumo.py` (1) |
-| API | `routers/auditoria.py` (1), `dashboard_extra.py` (1) |
-| Outros | `common/excel_final_destino.py` (4), `exporters/excel_consolidado.py` (1), `exporters/nota_tecnica.py` (1) |
+| Regra | Arquivos fora dela hoje | Onde |
+|---|---|---|
+| Miolo não abre o banco (`Src.Database`) | 14 | 10 Services (`servicos_cgf`, `servicos_auditoria_lote`, `servicos_ret_lote`, `servicos_concilia_lote`, `servicos_scg`, `servicos_margem`, `servicos_pmpv`, `servicos_periodos`, `servicos_trilha`, `servicos_cascata`), `api/routers/auditoria.py`, `api/dashboard_extra.py`, `api/perfis.py` e `common/excel_final_destino.py` |
+| Miolo não importa adaptador (`Src.infrastructure`) | 14 | 11 Services e 3 casos de uso, em geral para o repositório SQLite padrão, o OCR ou um exporter |
+| Miolo não usa Excel, Word, SQL ou OCR direto | 3 | os comparadores de `Services/comparacao/` (openpyxl) |
+| Rota não acessa infraestrutura | 10 | `api/auth.py`, `errors.py`, `perfis.py`, `dashboard_extra.py` e os routers `auditoria`, `conciliacao`, `excel_final`, `nota_tecnica`, `relatorio_trimestral`, `ret` (a maioria chama um exporter ou o banco direto) |
+| `domain` não importa nada | 0 | ✅ já está limpo |
+| Miolo não importa FastAPI nem `api` | 0 | ✅ já está limpo |
 
-Usos legítimos: `Database/database.py`, `infrastructure/repositories/sqlite_repositories.py` e
-`api/serve.py` (preparo do banco ao subir o servidor).
+Além das listas do teste:
+- **O `domain/` só tem contratos.** Faltam as **entidades e as contas puras** (PR, PV, SR, SCG…), que hoje moram
+  nos Services misturadas com leitura de banco. Só 4 repositórios têm contrato; os demais módulos ainda falam com
+  o `DatabasePMPV`.
+- **`DatabasePMPV` é grande** (~1.700 linhas na `main`) e conhece todas as tabelas. A branch `organizacao-back-excel`
+  (e `organizacao-back-2`) já o divide em `Src/Database/tabelas/` por assunto, e ainda não entrou na `main`.
+- **A API acessa banco ou adaptador** em 10 arquivos (lista acima). Login e perfis (`auth.py`, `perfis.py`) precisam de um repositório de usuários; os routers precisam chamar um caso de uso. A branch `organizacao-do-repo` tira
+  isso da camada da API.
+- **O `commit` é feito por método** no `DatabasePMPV`: transações que juntam várias tabelas ainda não são
+  controladas por quem chama.
 
-Ordem sugerida para pagar a dívida, um arquivo por vez e sem mudar resultado: primeiro os Services
-do ciclo que o site mais usa (`servicos_cgf`, `servicos_auditoria_lote`, `servicos_concilia_lote`,
-`servicos_ret_lote`), depois `servicos_scg`, por último as Views do desktop.
+## Plano para pagar a dívida (um passo por vez, sem mudar resultado)
 
-Outros pontos:
-- `DatabasePMPV` (~1.350 linhas) conhece todas as tabelas. O caminho é dividi-lo por agregado; como
-  os repositórios já isolam as camadas de cima, a migração pode ser gradual.
-- O `commit` é feito por método no `DatabasePMPV`; transações compostas ainda não são controladas
-  por quem chama.
-- As Views do desktop são grandes (~5.400 linhas no total) e algumas ainda têm cálculo próprio
-  (ex.: `tela_sr.py` e `tela_pr.py` com a fórmula antiga do PR e gravação a cada tecla). Devem
-  passar a chamar os mesmos Services/Use Cases que a API usa.
+Cada passo é um PR pequeno, com os testes passando, e apaga linhas das listas do teste.
+
+1. **Entrar na `main`** o que já está pronto nas branches: `organizacao-back-2` (divisão do `database.py`),
+   `organizacao-back-excel` (abas do Excel) e, no front, `organizacao-do-repo`. Primeiro atualizar cada uma com a
+   `main` atual.
+2. **Repositórios do ciclo**: criar as portas e os adaptadores de CGF, RET, RP e Auditoria, e trocar o
+   `DatabasePMPV()` dos 4 Services "lote" por injeção (`servicos_cgf`, `servicos_auditoria_lote`,
+   `servicos_ret_lote`, `servicos_concilia_lote`). É o que o site mais usa.
+3. **Rotas limpas**: `routers/auditoria.py` e `dashboard_extra.py` passam a chamar um caso de uso.
+4. **Apuração e tarifa**: `servicos_scg`, `servicos_periodos`, `servicos_trilha`, `servicos_cascata`,
+   `servicos_margem`, `servicos_pmpv` recebem o repositório por injeção.
+5. **Comparadores**: ler a planilha em `infrastructure/` e deixar em `Services/comparacao/` só a comparação.
+6. **Contas puras no `domain/`**: mover as fórmulas (PR, PV, SR, SCG…) para funções puras testadas, deixando
+   nos Services só a orquestração.
+7. **Listas vazias**: quando as listas do `tests/test_arquitetura.py` ficarem vazias, a regra vira definitiva.
