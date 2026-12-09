@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from Src.common.duplicatas import possiveis_duplicatas_por_valor
-from Src.Services.rp.servicos_concilia import FATOR_PIS_COFINS, PdfItem, RegrasConcilia, eh_top
+from Src.Services.rp.servicos_concilia import FATOR_PIS_COFINS, PdfItem, RegrasConcilia, _nome_tem, _numero_nd, eh_top
 
 
 def pdfs_da_pasta(pasta: Path | None) -> list[Path]:
@@ -64,8 +64,37 @@ def processar(pasta_receitas: Path | None, pasta_despesas: Path | None,
     if desp:
         log("--- Despesas ---")
         itens += RegrasConcilia.processar_arquivos(desp, "Despesa", log, raiz=pasta_despesas)
+    itens = juntar_mesma_nota(itens, log)
     marcar_ja_no_ret(itens, log)
     return itens
+
+
+def juntar_mesma_nota(itens: list[PdfItem], log: Callable[[str], None] | None = None) -> list[PdfItem]:
+    """Uma nota (PFP/TOPNREC + número) que apareceu em duas pastas entra uma vez só.
+
+    O dedupe de `processar_arquivos` roda por pasta; uma TOP guardada na pasta de despesas e a mesma TOP na
+    de receitas passavam as duas (fev/26: NDTOPNREC03901 contada duas vezes). Fica a que tem "atualiz" no
+    nome; se nenhuma ou as duas tiverem, a primeira. Notas "cancelado" e sem número ficam como estão."""
+    escolhidas: dict[str, int] = {}
+    for pos, i in enumerate(itens):
+        nd = None if _nome_tem(Path(i.file_name), "cancelado") else _numero_nd(i.file_name)
+        if not nd:
+            continue
+        atual = escolhidas.get(nd)
+        if atual is None:
+            escolhidas[nd] = pos
+        elif _nome_tem(Path(i.file_name), "atualiz") and not _nome_tem(Path(itens[atual].file_name), "atualiz"):
+            escolhidas[nd] = pos
+    mantidos = set(escolhidas.values())
+    unicos = []
+    for pos, i in enumerate(itens):
+        nd = None if _nome_tem(Path(i.file_name), "cancelado") else _numero_nd(i.file_name)
+        if nd and pos not in mantidos:
+            if log:
+                log(f"{i.file_name}: a mesma nota ({nd}) já foi lida em outra pasta — contada uma vez só.")
+            continue
+        unicos.append(i)
+    return unicos
 
 
 def totais(itens: list[PdfItem]) -> dict:

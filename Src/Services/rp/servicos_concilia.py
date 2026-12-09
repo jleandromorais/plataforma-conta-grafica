@@ -25,9 +25,14 @@ def _substituido(arq: Path) -> bool:
 
 def _numero_nd(nome: str) -> str | None:
     """Número da ND para deduplicar original × atualizada: "NDPFP03882",
-    "ND - TOP NREC 03864", "NDTOPNREC03901", "TOP.NREC - 4430_4313"."""
-    m = re.search(r"(PFP|TOPNREC)(\d+)", re.sub(r"[^A-Z0-9]", "", _sem_acento(nome).upper()))
-    return m.group(0) if m else None
+    "ND - TOP NREC 03864", "NDTOPNREC03901", "TOP.NREC - 4430_4313".
+
+    Os dígitos acabam no primeiro separador depois do número: em "NDTOPNREC03901 -~7bf95f atualizada" o 7 do
+    código "~7bf95f" não é do número (antes ele era colado e a mesma nota virava duas)."""
+    m = re.search(r"(PFP|TOP[^A-Z0-9]*NREC)[^A-Z0-9]*(\d+(?:_\d+)*)", _sem_acento(nome).upper())
+    if not m:
+        return None
+    return re.sub(r"[^A-Z0-9]", "", m.group(1)) + m.group(2).replace("_", "")
 
 
 def _faixa_normal(valor: float) -> bool:

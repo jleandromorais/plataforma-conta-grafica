@@ -68,9 +68,9 @@ def client(tmp_path, monkeypatch):
         yield c
 
 
-def test_rp_cópia_renomeada_da_klabin_avisa_por_valor(client):
-    # As duas cópias do fev/26: o número da ND sai diferente (03901 × 039017), então o aviso por número
-    # não pega; o por valor pega.
+def test_rp_copia_renomeada_da_klabin_avisa_pelo_numero(client):
+    # As duas cópias do fev/26 têm o mesmo número de ND (03901): o "~7bf95f" do nome não é mais colado ao número,
+    # então o aviso por número pega (antes saía 03901 × 039017 e só o aviso por valor pegava).
     itens = [
         ("2026.04.20 - KLABIN - NDTOPNREC03901 - Atualizada em 20.04.26.pdf", "Receita", 25243.08),
         ("2026.04.20 - KLABIN - NDTOPNREC03901 -~7bf95f atualizada.pdf", "Receita", 25243.08),
@@ -80,15 +80,9 @@ def test_rp_cópia_renomeada_da_klabin_avisa_por_valor(client):
     corpo = [{"arquivo": a, "caminho": a, "categoria": c, "valor": v, "status": "OK", "metodo": "x"} for a, c, v in itens]
     assert client.post("/api/conciliacao/salvar", json={"periodo": "Fev/2026", "itens": corpo}).status_code == 200
     d = client.get("/api/conciliacao/prova-real", params={"periodo": "Fev/2026"}).json()
-    [g] = d["possiveis_duplicatas_valor"]
-    assert (g["grupo"], g["valor"], g["qtd"]) == ("Receita", 25243.08, 2)
-    assert len(g["notas"]) == 2
-    # a tabela de notas destaca exatamente essas duas
-    marcadas = [i["nome"] for i in d["itens"] if i["possivel_duplicata"]]
-    assert sorted(marcadas) == sorted(g["notas"]) and len(marcadas) == 2
-    # o contexto de cada nota: o RP só tem número e valor
-    assert [d["valor"] for d in g["detalhes"]] == [25243.08, 25243.08]
-    assert all("volume" not in d or d["volume"] is None for d in g["detalhes"])
+    [g] = d["possiveis_duplicadas"]
+    assert (g["tipo"], g["numero"], g["qtd"]) == ("TOP", "03901", 2)
+    assert sorted(i["nome"] for i in d["itens"] if i["repetida"]) == sorted(g["arquivos"])
 
 
 def test_rp_sem_valores_repetidos_nao_avisa(client):
@@ -163,16 +157,16 @@ KLABIN_COPIAS = [
 def test_rp_tirar_a_copia_regrava_o_rp_sem_ela(client):
     rp_com_copia = _salvar_rp(client, "Fev/2026", KLABIN_COPIAS)
     d = client.get("/api/conciliacao/prova-real", params={"periodo": "Fev/2026"}).json()
-    [g] = d["possiveis_duplicatas_valor"]
-    assert len(g["ids"]) == 2
-    r = client.post("/api/conciliacao/remover-nota", json={"periodo": "Fev/2026", "id": g["ids"][1]})
+    ids = [i["id"] for i in d["itens"] if i["repetida"]]
+    assert len(ids) == 2
+    r = client.post("/api/conciliacao/remover-nota", json={"periodo": "Fev/2026", "id": ids[1]})
     assert r.status_code == 200, r.text
     rp_sem_copia = (400 - 25243.08 - 1000.0) * 0.9075
     assert r.json()["valor_gravado"] == pytest.approx(rp_sem_copia, abs=0.01)
     assert r.json()["qtd_itens"] == 3
     assert r.json()["valor_gravado"] - rp_com_copia == pytest.approx(25243.08 * 0.9075, abs=0.01)
     depois = client.get("/api/conciliacao/prova-real", params={"periodo": "Fev/2026"}).json()
-    assert depois["possiveis_duplicatas_valor"] == []
+    assert depois["possiveis_duplicadas"] == []
     assert depois["confere"] is True and depois["rp_gravado"] == pytest.approx(rp_sem_copia, abs=0.01)
     assert depois["qtd_itens"] == 3
 
