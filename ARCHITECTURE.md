@@ -138,7 +138,7 @@ Cada passo é um PR pequeno, com os testes passando, e apaga linhas das listas d
 1. **Entrar na `main`** o que já está pronto nas branches: `organizacao-back-2` (divisão do `database.py`),
    `organizacao-back-excel` (abas do Excel) e, no front, `organizacao-do-repo`. Primeiro atualizar cada uma com a
    `main` atual.
-2. **Repositórios do ciclo**: criar as portas e os adaptadores de CGF, RET, RP e Auditoria, e trocar o
+2. ✅ **Repositórios do ciclo** (feito: porta `domain/ports/ciclo.py`, adaptador `sqlite_ciclo_repository.py`, ligação em `Src/composicao.py`): criar as portas e os adaptadores de CGF, RET, RP e Auditoria, e trocar o
    `DatabasePMPV()` dos 4 Services "lote" por injeção (`servicos_cgf`, `servicos_auditoria_lote`,
    `servicos_ret_lote`, `servicos_concilia_lote`). É o que o site mais usa.
 3. **Rotas limpas**: `routers/auditoria.py` e `dashboard_extra.py` passam a chamar um caso de uso.

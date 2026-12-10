@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Callable
 
 from Src.common.periodos import ano_do_caminho
+from Src.domain.ports.ciclo import abrir_ciclo
 from Src.common.duplicatas import possiveis_duplicatas_por_valor
 from Src.Services.comparacao.comparador_conta_grafica import _normalizar_numero_nota
 from Src.Services.auditoria.servicos_auditoria import RegrasAuditoria, XMLItem, empresa_integra_cgr
@@ -443,7 +444,6 @@ def salvar(periodo: str, itens: list[XMLItem], faltantes: list[dict] | None = No
     continuam, com o CGR e o motivo de antes, e as decisões gravadas (incluída / sem a nota) ficam.
     Exceções: a digitada cuja nota real veio agora na pasta (mesma empresa + tipo + número) é trocada
     pela real, e a pendência dela sai; a que está em `faltantes` segue a decisão desta gravação."""
-    from Src.Database.database import DatabasePMPV
     from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
 
     from Src.common.periodos import is_periodo_valido
@@ -485,7 +485,7 @@ def salvar(periodo: str, itens: list[XMLItem], faltantes: list[dict] | None = No
     mantidas: list[dict] = []
     chegaram: list[dict] = []
     if manter_digitadas:
-        with DatabasePMPV() as db:
+        with abrir_ciclo() as db:
             gravados = db.listar_auditoria_itens(periodo) or []
         continuam, chegaram = separar_digitadas(gravados, itens)
         decididas_agora = {_chave_pendencia(f["empresa"], f["numero"]) for f in faltantes}
@@ -498,7 +498,7 @@ def salvar(periodo: str, itens: list[XMLItem], faltantes: list[dict] | None = No
         cgr += sum(m["cgr_liquido"] for m in mantidas if _integra_cgr_gravado(m))
     with ServicosConsolidacao() as consolidacao:
         rpv = consolidacao.salvar_cgr(periodo, cgr)["rpv"]
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         db.salvar_auditoria_itens(periodo, itens_para_banco(itens))
         for d in digitadas + mantidas:
             db.incluir_auditoria_item(periodo, d)
@@ -526,9 +526,8 @@ def _pendencia_para_api(p: dict) -> dict:
 
 def historico() -> list[dict]:
     """CGR gravado e quantidade de notas por período auditado."""
-    from Src.Database.database import DatabasePMPV
 
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         linhas = []
         for periodo in db.listar_periodos_auditoria():
             itens = db.listar_auditoria_itens(periodo) or []
@@ -559,13 +558,12 @@ def remover_nota(periodo: str, item_id: int) -> dict:
     """Tira UMA nota gravada do mês (a cópia repetida, por exemplo) e regrava o CGR sem ela
     (e o RPV, que sai do CGR). O CGR novo é a soma do `cgr_liquido` gravado das notas que entram
     no CGR, a MESMA conta da prova real. O chamador atualiza o SCG/PR (atualizar_dos_meses)."""
-    from Src.Database.database import DatabasePMPV
     from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
     from Src.common.periodos import is_periodo_valido
 
     if not is_periodo_valido(periodo):
         raise ValueError(f"Período inválido: “{periodo}”. Escreva o mês com 3 letras e o ano com 4 dígitos, por exemplo Jan/2026.")
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         atuais = db.listar_auditoria_itens(periodo) or []
         if not any(g.get("id") == item_id for g in atuais):
             raise ValueError("Essa nota não está mais gravada neste mês. Atualize a página e confira a lista.")
@@ -592,7 +590,6 @@ def incluir_nota(periodo: str, *, empresa: str, numero: str, cgr_liquido: float,
 
     Se o mês for auditado e gravado de novo pelos arquivos, a nota digitada sai (o salvar substitui
     as notas do mês): aí é preciso incluí-la outra vez."""
-    from Src.Database.database import DatabasePMPV
     from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
     from Src.common.periodos import is_periodo_valido
 
@@ -611,7 +608,7 @@ def incluir_nota(periodo: str, *, empresa: str, numero: str, cgr_liquido: float,
         motivo = f"{motivo} (planilha, linha {linha_excel})"
 
     chave = (empresa.casefold(), _normalizar_numero_nota(numero))
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         atuais = db.listar_auditoria_itens(periodo) or []
         if not atuais:
             # Sem notas gravadas o CGR viraria só esta nota (ex.: o estorno de −481.319,89): grave o mês antes.
@@ -637,9 +634,8 @@ def prova_real(periodo: str) -> dict:
     o que é NF-e ou CT-e de gasoduto (`empresa_integra_cgr`); o resto é frete e fica
     fora. Compara a soma com o CGR da consolidação. Não grava nada.
     """
-    from Src.Database.database import DatabasePMPV
 
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         itens = db.listar_auditoria_itens(periodo) or []
         cons = db.buscar_consolidacao(periodo) or {}
 
@@ -742,9 +738,8 @@ def comparar_gravado_com_planilha(periodo: str, caminho: str, lida=None) -> dict
     da Auditoria. Resumo para o relatório; nunca levanta (erro vira `erro`). Não grava nada.
 
     `lida`: o (modelo, lido) de `ler_planilha_para_comparar`, para não reler a planilha a cada mês."""
-    from Src.Database.database import DatabasePMPV
 
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         gravados = db.listar_auditoria_itens(periodo) or []
     base = {"periodo": periodo, "erro": None, "tem_mes": False, "modelo_rotulo": "", "cgr_notas": None,
             "fontes_cgr": [], "qtd_em_ambas": 0, "so_na_planilha": [], "so_gravadas": [], "divergencias": [],

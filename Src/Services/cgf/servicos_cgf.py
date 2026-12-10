@@ -3,8 +3,8 @@ import unicodedata
 from pathlib import Path
 
 import pandas as pd
-from Src.Database.database import DatabasePMPV
 from Src.common.periodos import ano_do_caminho, is_periodo_valido
+from Src.domain.ports.ciclo import abrir_ciclo
 from Src.common.precisao import arredondar_tarifa, arredondar_volume
 
 TOL_PROVA_REAL_RS = 1.0   # R$: abaixo disso é arredondamento
@@ -332,7 +332,7 @@ class ServicosCGF:
         pmpv = arredondar_tarifa(pmpv)
         cgf_rs = volume_final * pmpv
         rpv = self.salvar_cgf(periodo, cgf_rs)
-        with DatabasePMPV() as db:
+        with abrir_ciclo() as db:
             db.salvar_cgf_resumo(
                 periodo,
                 resumo.get("volume_faturado", 0.0),
@@ -352,7 +352,7 @@ class ServicosCGF:
         """
         if not is_periodo_valido(periodo):
             raise ValueError(f'O período “{periodo}” não é válido. Escreva o mês com 3 letras e o ano com 4 dígitos, por exemplo Jan/2026.')
-        with DatabasePMPV() as db:
+        with abrir_ciclo() as db:
             resumo = db.buscar_cgf_resumo(periodo) or {}
             cons = db.buscar_consolidacao(periodo) or {}
             pmpv_banco = db.buscar_pmpv_mensal(periodo)
@@ -392,7 +392,7 @@ class ServicosCGF:
 
     def historico(self) -> list[dict]:
         """Resumo de volumes gravado por período + CGF em R$ da consolidação."""
-        with DatabasePMPV() as db:
+        with abrir_ciclo() as db:
             resumos = db.listar_cgf_resumos()
             linhas = []
             for r in resumos:

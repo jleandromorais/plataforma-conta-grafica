@@ -14,6 +14,7 @@ import os
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+import Src.composicao  # noqa: F401  (liga o banco ao repositório do ciclo)
 from Src.api.auth import jwt_secret_definido
 from Src.api.perfis import controle_de_acesso
 from Src.api.errors import instalar_captura_de_erro_inesperado, registrar_exception_handlers

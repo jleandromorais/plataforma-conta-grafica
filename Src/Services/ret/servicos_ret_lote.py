@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from Src.common.duplicatas import possiveis_duplicatas_por_valor
+from Src.domain.ports.ciclo import abrir_ciclo
 from Src.Services.ret.servicos_ret import RegrasRET
 
 _PASTAS_FORA_DO_RET = ("NOTAS FISCAIS", "NOTA FISCAL")
@@ -62,7 +63,6 @@ def agrupar_por_mes(dados: list[dict], periodo_padrao: str = "") -> dict[str, li
 
 def salvar_meses(grupos: dict[str, list[dict]]) -> list[dict]:
     """Grava o RET de cada mês na consolidação e substitui os itens do mês."""
-    from Src.Database.database import DatabasePMPV
     from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
     from Src.common.periodos import is_periodo_valido
 
@@ -70,7 +70,7 @@ def salvar_meses(grupos: dict[str, list[dict]]) -> list[dict]:
     if invalidos:
         raise ValueError(f"Documentos sem mês válido ({', '.join(invalidos)}): escolha o mês antes de salvar.")
     salvos = []
-    with ServicosConsolidacao() as consolidacao, DatabasePMPV() as db:
+    with ServicosConsolidacao() as consolidacao, abrir_ciclo() as db:
         for periodo, docs in grupos.items():
             ret = RegrasRET.calcular_ret(docs)["ret"]
             consolidacao.salvar_ret(periodo, ret)
@@ -92,14 +92,13 @@ def _docs_gravados(itens: list[dict]) -> list[dict]:
 def remover_documento(periodo: str, item_id: int) -> dict:
     """Tira UM documento gravado do mês (a cópia repetida, por exemplo) e regrava o RET sem ele.
     O RET novo sai da MESMA conta da prova real. O chamador atualiza o SCG/PR (atualizar_dos_meses)."""
-    from Src.Database.database import DatabasePMPV
     from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
     from Src.common.periodos import is_periodo_valido
 
     if not is_periodo_valido(periodo):
         raise ValueError(f"O período “{periodo}” não é válido. Escreva o mês com 3 letras e o ano com 4 dígitos, "
                          "por exemplo Jan/2026.")
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         atuais = db.listar_ret_itens(periodo) or []
         if not any(i.get("id") == item_id for i in atuais):
             raise ValueError("Esse documento não está mais gravado neste mês. Atualize a página e confira a lista.")
@@ -118,13 +117,12 @@ def prova_real(periodo: str) -> dict:
     """A conta do RET gravado do mês, aberta: refaz RET = EAT × (1 − PIS/COFINS) + EC com os
     itens gravados (a MESMA `RegrasRET.calcular_ret` do salvar) e compara com consolidacao.ret.
     NÃO grava nada. Itens fora de EAT/EC (Penalidades, TOP, Outros) não entram na conta."""
-    from Src.Database.database import DatabasePMPV
     from Src.common.periodos import is_periodo_valido
 
     if not is_periodo_valido(periodo):
         raise ValueError(f"O período “{periodo}” não é válido. Escreva o mês com 3 letras e o ano com 4 dígitos, "
                          "por exemplo Jan/2026.")
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         itens = db.listar_ret_itens(periodo) or []
         cons = db.buscar_consolidacao(periodo) or {}
 
@@ -172,9 +170,8 @@ def prova_real(periodo: str) -> dict:
 
 
 def historico() -> list[dict]:
-    from Src.Database.database import DatabasePMPV
 
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         linhas = []
         for periodo in db.listar_periodos_ret():
             itens = db.listar_ret_itens(periodo) or []

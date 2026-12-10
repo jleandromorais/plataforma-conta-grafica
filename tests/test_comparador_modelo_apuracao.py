@@ -94,7 +94,7 @@ def test_o_mes_escolhido_define_a_aba(planilha):
 def test_relatorio_compara_as_notas_gravadas_com_a_planilha(planilha, monkeypatch):
     """Relatório trimestral: as notas GRAVADAS (sem alíquota nem caminho) passam pelo mesmo comparador
     e acham a nota que só está na planilha, sem inventar diferença de alíquota nas que batem."""
-    import Src.Database.database as banco
+    from Src.domain.ports import ciclo
 
     gravados = [
         {"empresa": "TAG", "tipo": "CT-e", "numero": "4491", "valor_total": 1000.0, "icms": 120.0,
@@ -113,7 +113,7 @@ def test_relatorio_compara_as_notas_gravadas_com_a_planilha(planilha, monkeypatc
         def listar_auditoria_itens(self, _periodo):
             return gravados
 
-    monkeypatch.setattr(banco, "DatabasePMPV", BancoFalso)
+    monkeypatch.setattr(ciclo, "_fabrica", BancoFalso)
     r = lote.comparar_gravado_com_planilha("Jul/2026", planilha)
     assert r["erro"] is None and r["tem_mes"]
     assert [n["numero"] for n in r["so_na_planilha"]] == ["550499"]
