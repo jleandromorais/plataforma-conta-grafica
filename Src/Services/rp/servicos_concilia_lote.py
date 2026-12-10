@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from Src.common.duplicatas import possiveis_duplicatas_por_valor
+from Src.domain.ports.ciclo import abrir_ciclo
 from Src.Services.rp.servicos_concilia import FATOR_PIS_COFINS, PdfItem, RegrasConcilia, _nome_tem, _numero_nd, eh_top
 
 
@@ -35,10 +36,9 @@ def marcar_ja_no_ret(itens: list[PdfItem], log: Callable[[str], None] | None = N
     A ND do encargo de transporte às vezes é guardada também na pasta de penalidades (ex.: ND
     90014427 em jul/26); o Excel a conta só no RET. O item vira valor 0 com status JA_NO_RET —
     só acontece se o RET desse documento já estiver salvo."""
-    from Src.Database.database import DatabasePMPV
 
     try:
-        with DatabasePMPV() as db:
+        with abrir_ciclo() as db:
             no_ret = {
                 (Path(str(r.get("arquivo") or "")).name.lower(), round(float(r.get("valor_total") or 0), 2))
                 for p in db.listar_periodos_ret() for r in (db.listar_ret_itens(p) or [])
@@ -110,7 +110,6 @@ def totais(itens: list[PdfItem]) -> dict:
 
 def salvar(periodo: str, itens: list[PdfItem]) -> dict:
     """Grava o RP do período (consolidação) e substitui os itens do período."""
-    from Src.Database.database import DatabasePMPV
     from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
     from Src.common.periodos import is_periodo_valido
 
@@ -121,7 +120,7 @@ def salvar(periodo: str, itens: list[PdfItem]) -> dict:
     rp = totais(itens)["rp"]
     with ServicosConsolidacao() as consolidacao:
         consolidacao.salvar_rp(periodo, rp)
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         db.salvar_concilia_itens(periodo, [
             {"arquivo": i.file_name, "categoria": i.category, "valor": i.amount, "status": i.status, "metodo": i.method}
             for i in itens
@@ -169,14 +168,13 @@ def _pdf_itens_gravados(gravados: list[dict]) -> list[PdfItem]:
 def remover_nota(periodo: str, item_id: int) -> dict:
     """Tira UMA nota gravada do mês (a cópia repetida, por exemplo) e regrava o RP sem ela.
     O RP novo sai da MESMA conta da prova real. O chamador atualiza o SCG/PR (atualizar_dos_meses)."""
-    from Src.Database.database import DatabasePMPV
     from Src.Services.apuracao.servicos_consolidacao import ServicosConsolidacao
     from Src.common.periodos import is_periodo_valido
 
     if not is_periodo_valido(periodo):
         raise ValueError(f"O período “{periodo}” não é válido. Escreva o mês com 3 letras e o ano com 4 dígitos, "
                          "por exemplo Jan/2026.")
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         atuais = db.listar_concilia_itens(periodo) or []
         if not any(g.get("id") == item_id for g in atuais):
             raise ValueError("Essa nota não está mais gravada neste mês. Atualize a página e confira a lista.")
@@ -197,13 +195,12 @@ def prova_real(periodo: str) -> dict:
     Avisa notas repetidas (mesmo tipo + número da ND), que o dedupe do processar já trataria."""
     from collections import defaultdict
 
-    from Src.Database.database import DatabasePMPV
     from Src.common.periodos import is_periodo_valido
 
     if not is_periodo_valido(periodo):
         raise ValueError(f"O período “{periodo}” não é válido. Escreva o mês com 3 letras e o ano com 4 dígitos, "
                          "por exemplo Jan/2026.")
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         gravados = db.listar_concilia_itens(periodo) or []
         cons = db.buscar_consolidacao(periodo) or {}
 
@@ -280,9 +277,8 @@ def prova_real(periodo: str) -> dict:
 
 
 def historico() -> list[dict]:
-    from Src.Database.database import DatabasePMPV
 
-    with DatabasePMPV() as db:
+    with abrir_ciclo() as db:
         periodos = sorted({i["periodo"] for i in (db.listar_concilia_itens() or [])})
         linhas = []
         for periodo in periodos:

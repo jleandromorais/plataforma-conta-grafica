@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import pytest
 
+import Src.composicao  # noqa: F401  (liga o banco ao repositório do ciclo)
+
 
 @pytest.fixture(autouse=True)
 def _sem_internet_na_selic(monkeypatch, request):
